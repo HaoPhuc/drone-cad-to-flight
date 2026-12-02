@@ -1,3 +1,20 @@
+% FLY  Interactive keyboard control of drone references in a running Simulink model.
+%
+% Opens a small figure window and lets the pilot adjust the altitude, pitch
+% and roll reference values of the loaded 'fixYawControl' model with the
+% keyboard while the simulation runs:
+%
+%   UP / DOWN  : altitude (z) reference, +/- 0.05 m per press
+%   W / S      : pitch reference, +/- 0.5 deg per press
+%   A / D      : roll reference,  +/- 0.5 deg per press
+%
+% The values are written directly into the 'z_ref', 'pitch_ref' and
+% 'roll_ref' Constant blocks, so they take effect immediately in the
+% running simulation. The model must be started manually beforehand; the
+% simulation is paced in real time (1x) so key presses feel natural.
+%
+% Run inside the MATLAB command window after loading and starting the
+% model:  fly
 
 function fly()
 
@@ -7,6 +24,7 @@ function fly()
 
     modelName = 'fixYawControl';
 
+    % Constant blocks holding the references that this script drives
     blockZ     = [modelName '/z_ref'];
     blockPitch = [modelName '/pitch_ref'];
     blockRoll  = [modelName '/roll_ref'];
@@ -15,6 +33,7 @@ function fly()
     % REFERENCE CONFIGURATION
     % ==========================================
 
+    % Increment applied per key press
     stepZ = 0.05;                  % meters per key press
     stepAngle = deg2rad(0.5);        % radians per key press
 
@@ -34,12 +53,15 @@ function fly()
         end
     end
 
-    % Read initial references from Constant blocks
+    % Read initial references from Constant blocks. zRef/pitchRef/rollRef
+    % live in this function's workspace and are shared with the nested
+    % callbacks below, so they stay in sync with the model.
     zRef     = readReference(blockZ);
     pitchRef = readReference(blockPitch);
     rollRef  = readReference(blockRoll);
 
-    % Enable real-time pacing
+    % Pace the simulation at 1x wall-clock time so keyboard input maps to
+    % real-world flight feel instead of running as fast as the solver can
     set_param(modelName, ...
         'EnablePacing', 'on', ...
         'PacingRate', '1');
@@ -73,7 +95,7 @@ function fly()
 
     function onKeyPress(~, event)
 
-        % Check simulation status
+        % Only respond while the simulation is running or paused
         simStatus = get_param(modelName, 'SimulationStatus');
 
         if ~any(strcmp(simStatus, {'running', 'paused'}))
@@ -96,21 +118,25 @@ function fly()
                 refType = 'z';
 
             case 'w'
+                % 'w' pitches nose-down: pitch reference decreases
                 targetBlock = blockPitch;
                 newValue = pitchRef - stepAngle;
                 refType = 'pitch';
 
             case 's'
+                % 's' pitches nose-up: pitch reference increases
                 targetBlock = blockPitch;
                 newValue = pitchRef + stepAngle;
                 refType = 'pitch';
 
             case 'a'
+                % 'a' rolls left: roll reference decreases
                 targetBlock = blockRoll;
                 newValue = rollRef - stepAngle;
                 refType = 'roll';
 
             case 'd'
+                % 'd' rolls right: roll reference increases
                 targetBlock = blockRoll;
                 newValue = rollRef + stepAngle;
                 refType = 'roll';
@@ -120,7 +146,8 @@ function fly()
 
         end
 
-        % Update Constant block
+        % Write the new value into the Constant block. '%.15g' keeps the
+        % exact double value; a plain num2str could lose precision.
         try
 
             set_param(targetBlock, ...
@@ -159,6 +186,7 @@ function fly()
 
     function value = readReference(blockPath)
 
+        % Read a Constant block's value and require a finite scalar
         rawValue = get_param(blockPath, 'Value');
         value = str2double(rawValue);
 
@@ -175,6 +203,7 @@ function fly()
 
     function updateDisplay()
 
+        % Show references in both degrees and radians, plus the key map
         statusString = sprintf([ ...
             'DRONE REFERENCE CONTROLLER\n\n' ...
             'Altitude Z : %.2f m\n' ...
