@@ -1,0 +1,14 @@
+# MATLAB / Simulink artifacts
+slprj/
+*.slxc
+*.autosave
+*.mlappinstall
+*.mdl.bak
+
+# Python
+__pycache__/
+*.pyc
+
+# Simulink cache folders
+*.slxc/
+sccprj/

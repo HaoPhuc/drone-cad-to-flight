@@ -1,50 +1,147 @@
-% FLY  Interactive keyboard control of drone references in a running Simulink model.
+% FLY  Fly the drone with the keyboard, directly over the Simulink windows.
 %
-% Opens a small figure window and lets the pilot adjust the altitude, pitch
-% and roll reference values of the loaded 'fixYawControl' model with the
-% keyboard while the simulation runs:
+%   fly
 %
-%   UP / DOWN  : altitude (z) reference, +/- 0.05 m per press
-%   W / S      : pitch reference, +/- 0.5 deg per press
-%   A / D      : roll reference,  +/- 0.5 deg per press
+% Loads the 'fixYawControl' model (unless already open), opens the canvas,
+% opens Mechanics Explorer with the drone assembled, starts the simulation
+% (paced at 1x real time) and flies it with the keyboard. No control
+% window is opened: the physical key state is polled through the Win32 API
+% (via MATLAB's Python interface, see keypoll.py), so key presses are
+% captured no matter which window has focus and Mechanics Explorer can
+% stay in front the whole time.
 %
-% The values are written directly into the 'z_ref', 'pitch_ref' and
-% 'roll_ref' Constant blocks, so they take effect immediately in the
-% running simulation. The model must be started manually beforehand; the
-% simulation is paced in real time (1x) so key presses feel natural.
+%   UP / DOWN  : altitude (z) reference, +/- 0.05 m per step
+%   W / S      : pitch reference, +/- 0.5 deg per step (nose-down / nose-up)
+%   A / D      : roll reference,  +/- 0.5 deg per step (left / right)
+%   ESC        : stop the simulation and end the flight
 %
-% Run inside the MATLAB command window after loading and starting the
-% model:  fly
+% Holding a key repeats its step about every 0.1 s. The reference values
+% are written directly into the 'z_ref', 'pitch_ref' and 'roll_ref'
+% Constant blocks and take effect immediately. The current references are
+% shown on one updating line in the command window.
+%
+% Notes:
+%   - Key polling is system-wide: keys also register while another
+%     application (outside MATLAB) has focus, so avoid typing WASD
+%     elsewhere while flying.
+%   - Ctrl+C also ends the session and stops the simulation (via onCleanup).
+%   - Requires the keypoll.py file next to fly.m and MATLAB's Python
+%     interface (bundled Python is used automatically).
+%
+% WORKFLOW (numbers match the [n] section banners in the code below)
+%
+%       fly
+%        |
+%        v
+%      [1] LOAD MODEL      load_system (if needed) -> open_system
+%        |
+%        v
+%      [2] VALIDATE        verify the 3 reference blocks exist,
+%        |                 read their current values as takeoff refs
+%        v
+%      [3] KEYBOARD SETUP  import keypoll.py (Python ctypes -> Win32
+%        |                 GetAsyncKeyState), define key repeat gate
+%        v
+%      [4] START SIM       enable 1x pacing -> 'update' diagram (this
+%        |                 opens Mechanics Explorer) -> 'start'
+%        |                 -> onCleanup(stopIfRunning) armed
+%        v
+%      [5] FLIGHT LOOP  <---------------------------+
+%        |  each 0.03 s tick:                       |
+%        |    Esc down?  ----------------yes--> [6] |
+%        |    sim no longer running? -----yes--> [6]|
+%        |    per axis: key held? -> one step,      |
+%        |      gated to repeat every 0.1 s         |
+%        |    any change? -> set_param the 3 blocks |
+%        |      + rewrite status line in cmd window |
+%        +------------------------------------------+
+%        |  (Esc, Ctrl+C, error, or sim end)
+%        v
+%      [6] SHUTDOWN       'stop', wait until 'stopped', print "Landed."
+%        |
+%        v
+%      onCleanup stopIfRunning(): the simulation is stopped on ANY exit
+%      path (normal return, Ctrl+C, or an error)
+%
+% DEBUGGING MAP (symptom -> phase to inspect)
+%   - "Model is not loaded" style errors  -> [1]; the model file must be
+%     on the MATLAB path (this folder).
+%   - "Cannot find block ..."             -> [2]; a block was renamed in
+%     the model? Update blockZ/blockPitch/blockRoll below.
+%   - "Could not load keypoll.py ..."     -> [3]; Python interface failed
+%     or keypoll.py is missing next to fly.m. Test with:
+%       cd('<this folder>'); py.importlib.import_module('keypoll')
+%   - Keys have no effect                 -> [5]; check the status line
+%     updates when you press a key. If it does not, keypoll is not
+%     seeing keys (another fly session may still be alive; or the key
+%     was tapped for less than one 0.03 s tick).
+%   - Drone jumps/misbehaves on takeoff   -> [2]; the values inside the
+%     Constant blocks (e.g. z = 1.3 m) are the initial references.
 
 function fly()
 
-    % ==========================================
-    % MODEL CONFIGURATION
-    % ==========================================
+    % =====================================================
+    % [0] CONFIGURATION
+    % =====================================================
 
     modelName = 'fixYawControl';
 
-    % Constant blocks holding the references that this script drives
+    % Constant blocks holding the references that this script drives.
+    % These names must match the model; see DEBUGGING MAP.
     blockZ     = [modelName '/z_ref'];
     blockPitch = [modelName '/pitch_ref'];
     blockRoll  = [modelName '/roll_ref'];
 
-    % ==========================================
-    % REFERENCE CONFIGURATION
-    % ==========================================
+    % Reference change applied per step (per key press / repeat tick)
+    stepZ     = 0.05;             % meters
+    stepAngle = deg2rad(0.5);     % radians
 
-    % Increment applied per key press
-    stepZ = 0.05;                  % meters per key press
-    stepAngle = deg2rad(0.5);        % radians per key press
+    % How often keys are read and the model is updated (seconds).
+    % Smaller = more responsive but more CPU and set_param traffic.
+    pollInterval = 0.03;
 
-    % ==========================================
-    % CHECK MODEL AND BLOCKS
-    % ==========================================
+    % A held key repeats its step at most once per this many seconds
+    repeatTime = 0.1;
 
-    if ~bdIsLoaded(modelName)
-        error('Model is not loaded: %s', modelName);
+    % Win32 virtual-key codes (must match keypoll.py usage)
+    vkUp    = 38;    % VK_UP
+    vkDown  = 40;    % VK_DOWN
+    vkW     = 87;    % VK_W
+    vkA     = 65;    % VK_A
+    vkS     = 83;    % VK_S
+    vkD     = 68;    % VK_D
+    vkEsc   = 27;    % VK_ESCAPE
+
+    % =====================================================
+    % [1] LOAD MODEL
+    % =====================================================
+
+    % Folder of this script; keypoll.py lives next to it and the models
+    % in the models/ subfolder
+    thisDir = fileparts(mfilename('fullpath'));
+
+    % The models live in models/; put it on the MATLAB path so
+    % load_system can resolve the model by name
+    modelsDir = fullfile(thisDir, 'models');
+    if exist(modelsDir, 'dir')
+        addpath(modelsDir);
     end
 
+    % Load the model into memory if it is not open yet (loads without
+    % opening a canvas; the canvas is opened right below)
+    if ~bdIsLoaded(modelName)
+        load_system(modelName);
+    end
+
+    % Bring the model canvas up so the whole flight session is one command
+    open_system(modelName);
+
+    % =====================================================
+    % [2] VALIDATE MODEL AND BLOCKS
+    % =====================================================
+
+    % Fail fast with a clear message if a reference block was renamed
+    % or deleted, before any keyboard or simulation machinery starts
     blocks = {blockZ, blockPitch, blockRoll};
 
     for k = 1:length(blocks)
@@ -53,140 +150,192 @@ function fly()
         end
     end
 
-    % Read initial references from Constant blocks. zRef/pitchRef/rollRef
-    % live in this function's workspace and are shared with the nested
-    % callbacks below, so they stay in sync with the model.
+    % Current references, shared with the nested functions below
+    % (nested functions can read AND write these)
     zRef     = readReference(blockZ);
     pitchRef = readReference(blockPitch);
     rollRef  = readReference(blockRoll);
 
-    % Pace the simulation at 1x wall-clock time so keyboard input maps to
-    % real-world flight feel instead of running as fast as the solver can
-    set_param(modelName, ...
-        'EnablePacing', 'on', ...
-        'PacingRate', '1');
+    % Ticks since the first repeat step of a held key, per axis.
+    % 0 = key currently up. Drives the repeat gate in pollAxis().
+    held = struct('z', 0, 'pitch', 0, 'roll', 0);
 
-    % ==========================================
-    % CREATE KEYBOARD CONTROL WINDOW
-    % ==========================================
+    repeatTicks = max(1, round(repeatTime / pollInterval));
+    printedLen = 0;
 
-    fig = figure( ...
-        'Name', 'Drone Reference Controller', ...
-        'NumberTitle', 'off', ...
-        'MenuBar', 'none', ...
-        'ToolBar', 'none', ...
-        'Resize', 'off', ...
-        'Position', [400 350 400 280], ...
-        'WindowKeyPressFcn', @onKeyPress);
+    % =====================================================
+    % [3] KEYBOARD SETUP (PYTHON / WIN32)
+    % =====================================================
 
-    statusText = uicontrol(fig, ...
-        'Style', 'text', ...
-        'Units', 'normalized', ...
-        'Position', [0.05 0.05 0.90 0.90], ...
-        'FontSize', 11, ...
-        'HorizontalAlignment', 'left', ...
-        'String', '');
+    try
+        % Make keypoll.py importable (Python does not know this folder
+        % yet) and load it once. Backslashes are replaced so the path is
+        % a valid Python string literal.
+        pyrun(sprintf("import sys; sys.path.insert(0, '%s')", ...
+            strrep(thisDir, '\', '/')));
+        keypoll = py.importlib.import_module('keypoll');
+    catch ME
+        error('fly:keyboard', ...
+            ['Could not load keypoll.py through MATLAB''s Python ' ...
+            'interface: %s'], ME.message);
+    end
 
-    updateDisplay();
+    % Read one key and return the reference change it should get this
+    % tick. Repeat gate: a full step on the first tick of a press, then
+    % one step every repeatTicks ticks while the key stays held, so a
+    % held key adds 'repeatTime' worth of steps per second.
+    function ds = pollAxis(vkCode, axis, stepSize)
 
-    % ==========================================
-    % KEYBOARD CALLBACK
-    % ==========================================
+        ds = 0;
 
-    function onKeyPress(~, event)
-
-        % Only respond while the simulation is running or paused
-        simStatus = get_param(modelName, 'SimulationStatus');
-
-        if ~any(strcmp(simStatus, {'running', 'paused'}))
-            set(statusText, 'String', ...
-                'Start Simulink simulation first.');
-            return;
-        end
-
-        % Determine reference to update
-        switch event.Key
-
-            case 'uparrow'
-                targetBlock = blockZ;
-                newValue = zRef + stepZ;
-                refType = 'z';
-
-            case 'downarrow'
-                targetBlock = blockZ;
-                newValue = zRef - stepZ;
-                refType = 'z';
-
-            case 'w'
-                % 'w' pitches nose-down: pitch reference decreases
-                targetBlock = blockPitch;
-                newValue = pitchRef - stepAngle;
-                refType = 'pitch';
-
-            case 's'
-                % 's' pitches nose-up: pitch reference increases
-                targetBlock = blockPitch;
-                newValue = pitchRef + stepAngle;
-                refType = 'pitch';
-
-            case 'a'
-                % 'a' rolls left: roll reference decreases
-                targetBlock = blockRoll;
-                newValue = rollRef - stepAngle;
-                refType = 'roll';
-
-            case 'd'
-                % 'd' rolls right: roll reference increases
-                targetBlock = blockRoll;
-                newValue = rollRef + stepAngle;
-                refType = 'roll';
-
-            otherwise
-                return;
-
-        end
-
-        % Write the new value into the Constant block. '%.15g' keeps the
-        % exact double value; a plain num2str could lose precision.
-        try
-
-            set_param(targetBlock, ...
-                'Value', sprintf('%.15g', newValue));
-
-            % Update local reference variable
-            switch refType
-
-                case 'z'
-                    zRef = newValue;
-
-                case 'pitch'
-                    pitchRef = newValue;
-
-                case 'roll'
-                    rollRef = newValue;
-
+        if logical(keypoll.key_down(int32(vkCode)))
+            if held.(axis) == 0 || held.(axis) >= repeatTicks
+                ds = stepSize;          % first tick, or repeat tick due
+                held.(axis) = 1;
+            else
+                held.(axis) = held.(axis) + 1;   % waiting for next repeat
             end
-
-            updateDisplay();
-
-        catch ME
-
-            set(statusText, 'String', ...
-                sprintf('Update error:\n%s', ME.message));
-
-            warning('%s', ME.message);
-
+        else
+            held.(axis) = 0;            % key released: reset the gate
         end
 
     end
 
+    % =====================================================
+    % [4] START THE SIMULATION
+    % =====================================================
+
+    % Pace at 1x wall-clock time so keyboard input maps to real-world
+    % flight feel instead of running as fast as the solver can
+    set_param(modelName, ...
+        'EnablePacing', 'on', ...
+        'PacingRate', '1');
+
+    % Start the simulation unless it is already running (e.g. the user
+    % pressed Play first)
+    simStatus = get_param(modelName, 'SimulationStatus');
+    if ~any(strcmp(simStatus, {'running', 'paused'}))
+        % Compile the diagram first: for a Simscape Multibody model this
+        % opens Mechanics Explorer with the drone assembled and visible
+        % before the flight starts. 'start' then reuses this compilation.
+        set_param(modelName, 'SimulationCommand', 'update');
+        set_param(modelName, 'SimulationCommand', 'start');
+    end
+
+    % Safety net: stop the simulation when fly ends by any path
+    % (Esc, Ctrl+C, or an error). onCleanup fires automatically when
+    % fly()'s workspace is destroyed.
+    cleanupSim = onCleanup(@() stopIfRunning());
+
+    function stopIfRunning()
+        try
+            if bdIsLoaded(modelName) && any(strcmp( ...
+                    get_param(modelName, 'SimulationStatus'), ...
+                    {'running', 'paused'}))
+                set_param(modelName, 'SimulationCommand', 'stop');
+            end
+        catch
+            % Model may already be gone; nothing left to stop
+        end
+    end
+
+    % Wait until the model is compiled and actually running ('update' and
+    % 'start' return immediately; the sim spends a while in 'initializing')
+    while ~strcmp(get_param(modelName, 'SimulationStatus'), 'running')
+        pause(0.05);
+    end
+
+    fprintf(['Flying. Keys: Up/Down = Z, W/S = pitch, A/D = roll, ' ...
+        'Esc = stop.\n']);
+
+    % =====================================================
+    % [5] FLIGHT LOOP
+    % =====================================================
+
+    flying = true;
+
+    while flying
+
+        % pause() is essential twice over: it paces the loop AND yields
+        % so the simulation engine can advance between polls
+        pause(pollInterval);
+
+        % --- exit checks (see workflow graph) ---
+
+        if logical(keypoll.key_down(int32(vkEsc)))
+            break;
+        end
+
+        % End the session automatically if the simulation stops for any
+        % other reason (end time reached, stop button, error in the model)
+        simStatus = get_param(modelName, 'SimulationStatus');
+        if ~any(strcmp(simStatus, {'running', 'paused'}))
+            fprintf('\nSimulation ended.\n');
+            break;
+        end
+
+        % --- fold this tick's key states into reference deltas ---
+        % Each pollAxis call returns +step, -step or 0 for its key; the
+        % two keys of an axis are combined so opposing keys cancel.
+        dz     = pollAxis(vkUp, 'z', stepZ) - pollAxis(vkDown, 'z', stepZ);
+        dpitch = pollAxis(vkW, 'pitch', stepAngle) - pollAxis(vkS, 'pitch', stepAngle);
+        droll  = pollAxis(vkD, 'roll', stepAngle) - pollAxis(vkA, 'roll', stepAngle);
+
+        if dz == 0 && dpitch == 0 && droll == 0
+            continue;   % nothing held this tick: skip set_param traffic
+        end
+
+        zRef     = zRef + dz;
+        pitchRef = pitchRef + dpitch;
+        rollRef  = rollRef + droll;
+
+        % Write the new values into the Constant blocks. '%.15g' keeps the
+        % exact double value; a plain num2str could lose precision.
+        set_param(blockZ,     'Value', sprintf('%.15g', zRef));
+        set_param(blockPitch, 'Value', sprintf('%.15g', pitchRef));
+        set_param(blockRoll,  'Value', sprintf('%.15g', rollRef));
+
+        % Rewrite the previous status line instead of printing a new one
+        % (print that many backspaces first), so flying does not flood
+        % the command window
+        msg = sprintf(['  Z = %.2f m   Pitch = %+.1f deg   ' ...
+            'Roll = %+.1f deg   [Esc = stop]'], ...
+            zRef, rad2deg(pitchRef), rad2deg(rollRef));
+        fprintf(repmat('\b', 1, printedLen));
+        fprintf('%s', msg);
+        printedLen = numel(msg);
+
+    end
+
+    % =====================================================
+    % [6] SHUTDOWN
+    % =====================================================
+
+    % Esc was pressed: stop the simulation gracefully (Ctrl+C and errors
+    % never reach this point; they go through the stopIfRunning cleanup)
+    if any(strcmp(get_param(modelName, 'SimulationStatus'), {'running', 'paused'}))
+        set_param(modelName, 'SimulationCommand', 'stop');
+
+        while ~strcmp(get_param(modelName, 'SimulationStatus'), 'stopped')
+            pause(0.05);
+        end
+
+        fprintf('\nLanded. Simulation stopped.\n');
+    end
+
+    % The cleanupSim onCleanup object (defined in [4]) stops the
+    % simulation on any exit path; it stays alive because fly() does not
+    % return until shutdown finishes.
+
     % ==========================================
-    % READ REFERENCE FROM CONSTANT BLOCK
+    % HELPER: READ REFERENCE FROM CONSTANT BLOCK
     % ==========================================
 
     function value = readReference(blockPath)
 
-        % Read a Constant block's value and require a finite scalar
+        % Read a Constant block's value and require a finite scalar.
+        % get_param returns the block's Value expression as text, so it
+        % is parsed with str2double and validated here rather than later.
         rawValue = get_param(blockPath, 'Value');
         value = str2double(rawValue);
 
@@ -194,32 +343,6 @@ function fly()
             error('Constant block must contain a numeric scalar: %s', ...
                 blockPath);
         end
-
-    end
-
-    % ==========================================
-    % DISPLAY CURRENT REFERENCES
-    % ==========================================
-
-    function updateDisplay()
-
-        % Show references in both degrees and radians, plus the key map
-        statusString = sprintf([ ...
-            'DRONE REFERENCE CONTROLLER\n\n' ...
-            'Altitude Z : %.2f m\n' ...
-            'Pitch      : %.2f deg  (%.4f rad)\n' ...
-            'Roll       : %.2f deg  (%.4f rad)\n\n' ...
-            'UP / DOWN  : Z       +/- %.2f m\n' ...
-            'W / S      : Pitch   +/- %.1f deg\n' ...
-            'A / D      : Roll    +/- %.1f deg'], ...
-            zRef, ...
-            rad2deg(pitchRef), pitchRef, ...
-            rad2deg(rollRef), rollRef, ...
-            stepZ, ...
-            rad2deg(stepAngle), ...
-            rad2deg(stepAngle));
-
-        set(statusText, 'String', statusString);
 
     end
 
