@@ -1,62 +1,41 @@
 # drone-cad-to-flight
 
-CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it
-in simulation with the keyboard.
+CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simulation with the keyboard.
 
 ## Objectives
 
 - CAD a drone
 - Import into Simscape Multibody and simulate using Simulink
 - Find safe and optimized regions of parameters for operating the drone
-
-For control systems:
 - Control a single block thrust
 - Develop a reasonable physics environment
-- Control 4 motor device
+- Control a 4-motor device
 
-## Repository layout
+## What's in this repo
 
-```
-fly.m                  Entry point: keyboard flight session (run `fly`)
-keypoll.py             Win32 key-state polling helper used by fly.m
-models/                Simulink / Simscape Multibody models
-  fixYawControl.slx      Main drone model (z / pitch / roll references)
-  fourmotor.slx          Four-motor experiments
-  fourmotor_correctmotor.slx
-  hover model.slx        Early hover experiment
-  pidtest.slx            PID tuning sandbox
-cad/                   Mechanical CAD
-  drone_final_2.STEP     Full assembly (neutral format)
-  body/cap/motor/stand/wing.SLDPRT   SOLIDWORKS source parts
-archive/               Superseded experiments
-  updown.m / updown.slx  Altitude-only controller (predecessor of fly.m)
-```
+- `fly.m` — entry point. Run `fly` and it does everything: loads the model, opens the 3D view, starts the simulation, and hands you the keyboard.
+- `keypoll.py` — small helper fly.m uses to read the keyboard (works no matter which window you have open).
+- `models/` — the Simulink models.
+  - `fixYawControl.slx` — the main drone model, controlled by altitude, pitch, and roll references.
+  - `fourmotor.slx`, `fourmotor_correctmotor.slx`, `hover model.slx`, `pidtest.slx` — earlier experiments for motors, hovering, and PID tuning.
+- `cad/` — the mechanical design: `drone_final_2.STEP` (full assembly) and the SOLIDWORKS parts it was built from.
+- `archive/` — `updown.m` and `updown.slx`, the old altitude-only controller that fly.m replaced.
 
-## Flying the drone
+## How to fly
 
-1. Open MATLAB in this folder (models/ is put on the path by fly.m).
-2. Type:
+1. Open MATLAB in this folder.
+2. Type `fly` in the command window. Mechanics Explorer opens with the drone assembled and the simulation starts.
+3. Use the keyboard:
+   - Up / Down — altitude, 0.05 m per step
+   - W / S — pitch, 0.5 deg per step
+   - A / D — roll, 0.5 deg per step
+   - Esc — stop the simulation and end the session
 
-   ```matlab
-   fly
-   ```
+The current altitude, pitch, and roll show on one line in the command window while you fly. Holding a key repeats its step about every 0.1 s.
 
-   This loads and opens `fixYawControl`, opens Mechanics Explorer with the
-   drone assembled, starts the simulation paced at 1x real time, and
-   enters the keyboard flight loop.
+## Good to know
 
-3. Controls (work no matter which window has focus):
-
-   | Key        | Action                              |
-   |------------|-------------------------------------|
-   | Up / Down  | Altitude (z) reference, +/- 0.05 m  |
-   | W / S      | Pitch reference, +/- 0.5 deg        |
-   | A / D      | Roll reference, +/- 0.5 deg         |
-   | Esc        | Stop simulation and end the session |
-
-   Current references are shown on one updating line in the command
-   window. Holding a key repeats its step about every 0.1 s.
-
-Notes and troubleshooting live in the header comment of `fly.m`
-(workflow graph + debugging map). Key polling is system-wide, so avoid
-typing W/A/S/D in other applications while flying.
+- Keyboard control works even when Mechanics Explorer or any other window has focus, so you never need a separate control panel.
+- Keys are captured system-wide, so avoid typing W, A, S, or D in other programs while flying.
+- Ctrl+C also stops the session cleanly.
+- If something misbehaves, the header comment of `fly.m` has a workflow graph and a debugging map.
