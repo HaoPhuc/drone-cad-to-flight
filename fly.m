@@ -36,8 +36,11 @@
 %      [1] LOAD MODEL      load_system (if needed) -> open_system
 %        |
 %        v
-%      [2] VALIDATE        verify the 3 reference blocks exist,
-%        |                 read their current values as takeoff refs
+%      [2] VALIDATE        verify the 3 reference blocks exist, then
+%        |                 reset them to neutral takeoff (Z = takeoffZ,
+%        |                 pitch = roll = 0) so stale saved values from
+%        |                 an earlier session can never command the
+%        |                 drone at sim start
 %        v
 %      [3] KEYBOARD SETUP  import keypoll.py (Python ctypes -> Win32
 %        |                 GetAsyncKeyState), define key repeat gate
@@ -75,8 +78,10 @@
 %     updates when you press a key. If it does not, keypoll is not
 %     seeing keys (another fly session may still be alive; or the key
 %     was tapped for less than one 0.03 s tick).
-%   - Drone jumps/misbehaves on takeoff   -> [2]; the values inside the
-%     Constant blocks (e.g. z = 1.3 m) are the initial references.
+%   - Drone lurches on takeoff            -> [2] now always resets the
+%     references to neutral, so a lurch means the model itself: check
+%     the controller / motor mixer (e.g. roll and pitch swapped, a
+%     known issue in this model's mixer) or the drone's initial state.
 
 function fly()
 
@@ -95,6 +100,13 @@ function fly()
     % Reference change applied per step (per key press / repeat tick)
     stepZ     = 0.05;             % meters
     stepAngle = deg2rad(0.5);     % radians
+
+    % Neutral takeoff references. fly always resets the model to these
+    % before starting: if a previous session's references were saved into
+    % the .slx (Simulink prompts to save while the blocks hold flown
+    % values), the drone would otherwise command that attitude the
+    % instant the simulation starts.
+    takeoffZ = 1.3;               % meters
 
     % How often keys are read and the model is updated (seconds).
     % Smaller = more responsive but more CPU and set_param traffic.
@@ -150,11 +162,21 @@ function fly()
         end
     end
 
-    % Current references, shared with the nested functions below
-    % (nested functions can read AND write these)
-    zRef     = readReference(blockZ);
-    pitchRef = readReference(blockPitch);
-    rollRef  = readReference(blockRoll);
+    % Validate that the blocks contain finite scalars (readReference
+    % errors out if not), then overwrite them with the neutral takeoff
+    % references (see takeoffZ above) and print the takeoff state
+    readReference(blockZ);
+    readReference(blockPitch);
+    readReference(blockRoll);
+
+    zRef     = takeoffZ;
+    pitchRef = 0;
+    rollRef  = 0;
+    set_param(blockZ,     'Value', sprintf('%.15g', zRef));
+    set_param(blockPitch, 'Value', sprintf('%.15g', pitchRef));
+    set_param(blockRoll,  'Value', sprintf('%.15g', rollRef));
+    fprintf('Takeoff references: Z = %.2f m, pitch = 0 deg, roll = 0 deg.\n', ...
+        takeoffZ);
 
     % Ticks since the first repeat step of a held key, per axis.
     % 0 = key currently up. Drives the repeat gate in pollAxis().
