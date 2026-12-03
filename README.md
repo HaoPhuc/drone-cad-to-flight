@@ -15,11 +15,18 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
 
 - `fly.m` — entry point. Run `fly` and it does everything: loads the model, opens the 3D view, starts the simulation, and hands you the keyboard.
 - `keypoll.py` — small helper fly.m uses to read the keyboard (works no matter which window you have open).
-- `models/` — the Simulink models.
+- models/
   - `fixYawControl.slx` — the main drone model, controlled by altitude, pitch, and roll references.
-  - `fourmotor.slx`, `fourmotor_correctmotor.slx`, `hover model.slx`, `pidtest.slx` — earlier experiments for motors, hovering, and PID tuning.
-- `cad/` — the mechanical design: `drone_final_2.STEP` (full assembly) and the SOLIDWORKS parts it was built from.
-- `archive/` — `updown.m` and `updown.slx`, the old altitude-only controller that fly.m replaced.
+  - `fourmotor.slx` — four-motor experiment.
+  - `fourmotor_correctmotor.slx` — four-motor experiment with corrected motor axes.
+  - `hover model.slx` — early hover experiment.
+  - `pidtest.slx` — PID tuning sandbox.
+- cad/
+  - `drone_final_2.STEP` — full drone assembly (neutral STEP format).
+  - `body.SLDPRT`, `cap.SLDPRT`, `motor.SLDPRT`, `stand.SLDPRT`, `wing.SLDPRT` — SOLIDWORKS source parts.
+- archive/
+  - `updown.m` — old altitude-only controller script (replaced by fly.m).
+  - `updown.slx` — its matching model.
 
 ## How to fly
 
