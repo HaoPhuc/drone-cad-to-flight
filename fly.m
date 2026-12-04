@@ -13,6 +13,7 @@
 %   UP / DOWN  : altitude (z) reference, +/- 0.05 m per step
 %   W / S      : pitch reference, +/- 0.5 deg per step (nose-down / nose-up)
 %   A / D      : roll reference,  +/- 0.5 deg per step (left / right)
+%   Q / E      : yaw reference,   +/- 1 deg per step (left / right)
 %   ESC        : stop the simulation and end the flight
 %
 % Holding a key repeats its step about every 0.1 s. The reference values
@@ -96,10 +97,12 @@ function fly()
     blockZ     = [modelName '/z_ref'];
     blockPitch = [modelName '/pitch_ref'];
     blockRoll  = [modelName '/roll_ref'];
+    blockYaw   = [modelName '/yaw_ref'];
 
     % Reference change applied per step (per key press / repeat tick)
     stepZ     = 0.05;             % meters
-    stepAngle = deg2rad(0.5);     % radians
+    stepAngle = deg2rad(0.5);     % radians (pitch / roll)
+    stepYaw   = deg2rad(1);       % radians (yaw: bigger step, sluggish axis)
 
     % Neutral takeoff references. fly always resets the model to these
     % before starting: if a previous session's references were saved into
@@ -122,6 +125,8 @@ function fly()
     vkA     = 65;    % VK_A
     vkS     = 83;    % VK_S
     vkD     = 68;    % VK_D
+    vkQ     = 81;    % VK_Q (yaw left)
+    vkE     = 69;    % VK_E (yaw right)
     vkEsc   = 27;    % VK_ESCAPE
 
     % =====================================================
@@ -154,7 +159,7 @@ function fly()
 
     % Fail fast with a clear message if a reference block was renamed
     % or deleted, before any keyboard or simulation machinery starts
-    blocks = {blockZ, blockPitch, blockRoll};
+    blocks = {blockZ, blockPitch, blockRoll, blockYaw};
 
     for k = 1:length(blocks)
         if getSimulinkBlockHandle(blocks{k}) == -1
@@ -168,19 +173,22 @@ function fly()
     readReference(blockZ);
     readReference(blockPitch);
     readReference(blockRoll);
+    readReference(blockYaw);
 
     zRef     = takeoffZ;
     pitchRef = 0;
     rollRef  = 0;
+    yawRef   = 0;
     set_param(blockZ,     'Value', sprintf('%.15g', zRef));
     set_param(blockPitch, 'Value', sprintf('%.15g', pitchRef));
     set_param(blockRoll,  'Value', sprintf('%.15g', rollRef));
-    fprintf('Takeoff references: Z = %.2f m, pitch = 0 deg, roll = 0 deg.\n', ...
+    set_param(blockYaw,   'Value', sprintf('%.15g', yawRef));
+    fprintf('Takeoff references: Z = %.2f m, pitch/roll/yaw = 0 deg.\n', ...
         takeoffZ);
 
     % Ticks since the first repeat step of a held key, per axis.
     % 0 = key currently up. Drives the repeat gate in pollAxis().
-    held = struct('z', 0, 'pitch', 0, 'roll', 0);
+    held = struct('z', 0, 'pitch', 0, 'roll', 0, 'yaw', 0);
 
     repeatTicks = max(1, round(repeatTime / pollInterval));
     printedLen = 0;
@@ -268,7 +276,7 @@ function fly()
     end
 
     fprintf(['Flying. Keys: Up/Down = Z, W/S = pitch, A/D = roll, ' ...
-        'Esc = stop.\n']);
+        'Q/E = yaw, Esc = stop.\n']);
 
     % =====================================================
     % [5] FLIGHT LOOP
@@ -299,30 +307,35 @@ function fly()
         % --- fold this tick's key states into reference deltas ---
         % Each pollAxis call returns +step, -step or 0 for its key; the
         % two keys of an axis are combined so opposing keys cancel.
+        % Q = yaw left (-), E = yaw right (+): if the drone yaws the
+        % wrong way, swap the two vkQ/vkE arguments.
         dz     = pollAxis(vkUp, 'z', stepZ) - pollAxis(vkDown, 'z', stepZ);
         dpitch = pollAxis(vkW, 'pitch', stepAngle) - pollAxis(vkS, 'pitch', stepAngle);
         droll  = pollAxis(vkD, 'roll', stepAngle) - pollAxis(vkA, 'roll', stepAngle);
+        dyaw   = pollAxis(vkE, 'yaw', stepYaw) - pollAxis(vkQ, 'yaw', stepYaw);
 
-        if dz == 0 && dpitch == 0 && droll == 0
+        if dz == 0 && dpitch == 0 && droll == 0 && dyaw == 0
             continue;   % nothing held this tick: skip set_param traffic
         end
 
         zRef     = zRef + dz;
         pitchRef = pitchRef + dpitch;
         rollRef  = rollRef + droll;
+        yawRef   = yawRef + dyaw;
 
         % Write the new values into the Constant blocks. '%.15g' keeps the
         % exact double value; a plain num2str could lose precision.
         set_param(blockZ,     'Value', sprintf('%.15g', zRef));
         set_param(blockPitch, 'Value', sprintf('%.15g', pitchRef));
         set_param(blockRoll,  'Value', sprintf('%.15g', rollRef));
+        set_param(blockYaw,   'Value', sprintf('%.15g', yawRef));
 
         % Rewrite the previous status line instead of printing a new one
         % (print that many backspaces first), so flying does not flood
         % the command window
-        msg = sprintf(['  Z = %.2f m   Pitch = %+.1f deg   ' ...
-            'Roll = %+.1f deg   [Esc = stop]'], ...
-            zRef, rad2deg(pitchRef), rad2deg(rollRef));
+        msg = sprintf(['  Z = %.2f m   Pitch = %+.1f deg   Roll = %+.1f deg' ...
+            '   Yaw = %+.1f deg   [Esc = stop]'], ...
+            zRef, rad2deg(pitchRef), rad2deg(rollRef), rad2deg(yawRef));
         fprintf(repmat('\b', 1, printedLen));
         fprintf('%s', msg);
         printedLen = numel(msg);

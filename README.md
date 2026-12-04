@@ -36,6 +36,7 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
    - Up / Down — altitude, 0.05 m per step
    - W / S — pitch, 0.5 deg per step
    - A / D — roll, 0.5 deg per step
+   - Q / E — yaw, 1 deg per step (left / right)
    - Esc — stop the simulation and end the session
 
 The current altitude, pitch, and roll show on one line in the command window while you fly. Holding a key repeats its step about every 0.1 s.
