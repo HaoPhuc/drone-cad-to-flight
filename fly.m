@@ -346,6 +346,15 @@ function fly()
         rollRef  = rollRef + droll;
         yawRef   = yawRef + dyaw;
 
+        % Cap the manual pitch/roll trim at 8 deg. The model's position hold
+        % can counteract at most ~8.6 deg of tilt, so letting the manual
+        % trim grow past that while a key is held would let the drone
+        % outrun its own return-to-home authority. 8 deg still slides the
+        % drone around briskly, and it snaps back sharply on release.
+        maxTilt = deg2rad(8);
+        pitchRef = min(max(pitchRef, -maxTilt), maxTilt);
+        rollRef  = min(max(rollRef,  -maxTilt), maxTilt);
+
         % Wrap the yaw reference into (-pi, pi]. The model measures yaw with
         % atan2, which jumps from +pi to -pi at the 180 deg seam; an
         % unbounded reference would then look ~360 deg away from the
