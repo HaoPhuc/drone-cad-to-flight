@@ -41,6 +41,8 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
 
 The current altitude, pitch, and roll show on one line in the command window while you fly. Holding a key repeats its step about every 0.1 s.
 
+The model also has position hold: the drone automatically returns to its takeoff spot (x = 0, y = 0). Pitch and roll keys make it lean and drift while held; release and it flies back and holds.
+
 ## Good to know
 
 - Keyboard control works even when Mechanics Explorer or any other window has focus, so you never need a separate control panel.
