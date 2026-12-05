@@ -235,6 +235,19 @@ function fly()
     % [4] START THE SIMULATION
     % =====================================================
 
+    % --- fixed-step solver for real-time-capable flight ---
+    % The model's default variable-step solver cannot keep up with 1x
+    % pacing (sim time crawls far behind wall clock). Fixed-step ode4 at
+    % 1 ms is what checkflight.m uses and runs fast enough to hold the
+    % pace. The model's own settings are remembered and restored when the
+    % session ends, so the model on disk is left exactly as it was (never
+    % save the model while these runtime settings are active).
+    savedSolverType = get_param(modelName, 'SolverType');
+    savedSolver     = get_param(modelName, 'Solver');
+    savedFixedStep  = get_param(modelName, 'FixedStep');
+    set_param(modelName, 'SolverType', 'Fixed-step', ...
+        'Solver', 'ode4', 'FixedStep', '1e-3');
+
     % Pace at 1x wall-clock time so keyboard input maps to real-world
     % flight feel instead of running as fast as the solver can
     set_param(modelName, ...
@@ -266,6 +279,16 @@ function fly()
             end
         catch
             % Model may already be gone; nothing left to stop
+        end
+        % Give the model its original solver settings back (they were
+        % only borrowed for this flight session, see [4] above)
+        try
+            if bdIsLoaded(modelName)
+                set_param(modelName, 'SolverType', savedSolverType, ...
+                    'Solver', savedSolver, 'FixedStep', savedFixedStep);
+            end
+        catch
+            % Restoring is best-effort only
         end
     end
 
