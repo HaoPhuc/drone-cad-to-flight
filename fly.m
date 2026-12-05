@@ -323,6 +323,14 @@ function fly()
         rollRef  = rollRef + droll;
         yawRef   = yawRef + dyaw;
 
+        % Wrap the yaw reference into (-pi, pi]. The model measures yaw with
+        % atan2, which jumps from +pi to -pi at the 180 deg seam; an
+        % unbounded reference would then look ~360 deg away from the
+        % measurement and violently spin the drone. Wrapping keeps the
+        % reference on the same turn the drone is on.
+        yawRef = mod(yawRef + pi, 2*pi) - pi;
+        if yawRef == -pi, yawRef = pi; end  % keep a single seam edge
+
         % Write the new values into the Constant blocks. '%.15g' keeps the
         % exact double value; a plain num2str could lose precision.
         set_param(blockZ,     'Value', sprintf('%.15g', zRef));
