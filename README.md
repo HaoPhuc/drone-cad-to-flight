@@ -23,7 +23,8 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
   - `tidyModel.m` — grouped the model into those subsystems (already applied).
   - `setup.ps1`, `checkSetup.m` — used by `setup.bat`; `checkSetup` can also be run on its own.
 - `setup.bat`, `requirements.txt` — one-time setup for a new computer (see below).
-- `CHANGES.md` — what changed on 6 Dec 2026 and why (two rounds).
+- `EXPLAINATION.md` — how the model, the control loops, `fly.m` and the motor mixer work, and why.
+- `CHANGES.md` — every problem so far and how it was solved.
 - models/
   - `fixYawControl.slx` — the drone model. The top level reads left to right: keyboard commands (written by `fly`) → Targets → Position control → Attitude, Yaw and Altitude control → Mixer → Plant (the Simscape drone), with the measurements fed back. Double-click a block to look inside.
 - cad/
