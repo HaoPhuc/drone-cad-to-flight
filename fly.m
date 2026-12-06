@@ -29,7 +29,7 @@
 % everything feels slow/delayed (close other programs, or shrink the
 % Mechanics Explorer window).
 %
-% If fly complains that v_fwd_cmd is missing, run upgradeModel once.
+% If fly complains that v_fwd_cmd is missing, run upgradeModel once (addpath tools; upgradeModel).
 
 function fly()
 
@@ -58,6 +58,9 @@ function fly()
 
     thisDir = fileparts(mfilename('fullpath'));
     addpath(fullfile(thisDir, 'models'));
+    % Simulink build files (fixYawControl.slxc, slprj/) go to build/
+    Simulink.fileGenControl('set', 'CacheFolder', fullfile(thisDir, 'build'), ...
+        'CodeGenFolder', fullfile(thisDir, 'build'), 'createDir', true);
     if ~bdIsLoaded(modelName)
         load_system(modelName);
     end
@@ -83,7 +86,9 @@ function fly()
     % =====================================================
 
     try
-        pyrun(sprintf("import sys; sys.path.insert(0, '%s')", strrep(thisDir, '\', '/')));
+        % (dont_write_bytecode: no __pycache__ folder next to keypoll.py)
+        pyrun(sprintf("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, '%s')", ...
+            strrep(thisDir, '\', '/')));
         keypoll = py.importlib.import_module('keypoll');
         keypoll = py.importlib.reload(keypoll);   % pick up keys_down if an old copy was loaded
         pyCodes = py.list(num2cell(int32(keyCodes)));

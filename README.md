@@ -15,9 +15,11 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
 
 - `fly.m` — entry point. Run `fly`: it loads the model, opens the 3D view, starts the simulation and hands you the keyboard.
 - `keypoll.py` — small helper that fly.m uses to read the keyboard (works whichever window is open).
-- `flighttest.m` — 10 scripted test flights with PASS/FAIL (run after any model change). `run_flighttest.bat` does the same without the MATLAB window.
-- `checkflight.m` — quick 2-second "why doesn't it fly" diagnostic.
-- `upgradeModel.m` — script that made all model changes and tuned the gains (already applied; safe to rerun).
+- tools/ — scripts for testing and changing the model (run `addpath tools` first)
+  - `flighttest.m` — 10 scripted test flights with PASS/FAIL; run after any model change.
+  - `checkflight.m` — quick 2-second "why doesn't it fly" diagnostic.
+  - `upgradeModel.m` — the script that made all model changes and tuned the gains (already applied; safe to rerun).
+  - `run_flighttest.bat` — runs `flighttest` without the MATLAB window.
 - `CHANGES.md` — what changed on 6 Dec 2026 and why (two rounds).
 - models/
   - `fixYawControl.slx` — the drone model.
@@ -25,7 +27,7 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
   - `drone_final_2.STEP` — full drone assembly (neutral STEP format).
   - `body.SLDPRT`, `cap.SLDPRT`, `motor.SLDPRT`, `stand.SLDPRT`, `wing.SLDPRT` — SOLIDWORKS source parts.
 - archive/
-  - older models (`fourmotor`, `fourmotor_correctmotor`, `hover model`, `pidtest`, `updown`) and `fixYawControl_pre_upgrade.slx` (the model before 6 Dec).
+  - older models (`fourmotor`, `fourmotor_correctmotor`, `hover model`, `pidtest`, `updown`). The model from before 6 Dec is in git (commit `ccc9a48`).
 
 ## How to fly
 
@@ -47,5 +49,6 @@ The status line shows `RT x1.00`: simulated seconds per real second. If it drops
 
 - Keys are read system-wide, so avoid typing W, A, S, D, Q, E in other programs while flying.
 - Ctrl+C also stops the session cleanly.
-- After changing the model, run `flighttest` before saving it.
+- After changing the model, run `addpath tools; flighttest` before saving it.
 - If something misbehaves, the header of `fly.m` has a workflow and a debugging map.
+- Simulink's build files go to `build/` (ignored by git); it's safe to delete.

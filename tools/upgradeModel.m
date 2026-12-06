@@ -3,7 +3,7 @@ function upgradeModel()
 % can be flown in every direction. Safe to run again (each change is
 % skipped if it is already there).
 %
-%   upgradeModel
+%   upgradeModel          (from the project root: addpath tools; upgradeModel)
 %
 % What it changes in the model:
 %   A. x_ref / y_ref were fixed constants (0, 0), so position hold always
@@ -37,12 +37,14 @@ function upgradeModel()
 %   G. Gain sweeps for attitude (G2), altitude (G) and yaw (G3).
 %
 % Then it runs every flighttest check. The model is SAVED ONLY IF ALL
-% CHECKS PASS (a backup of the old file goes to archive/ first).
+% CHECKS PASS (the model before these changes is in git, commit ccc9a48).
 % Everything printed is also written to logs/upgrade_log.txt.
 
 mdl = 'fixYawControl';
-thisDir = fileparts(mfilename('fullpath'));
+% this script lives in tools/; the project root is one folder up
+thisDir = fileparts(fileparts(mfilename('fullpath')));
 addpath(thisDir);
+addpath(fullfile(thisDir, 'tools'));   % flighttest.m
 addpath(fullfile(thisDir, 'models'));
 
 logDir = fullfile(thisDir, 'logs');
@@ -66,11 +68,7 @@ try
     mdlFile = get_param(mdl, 'FileName');
     fprintf('Model file: %s\n', mdlFile);
 
-    backup = fullfile(thisDir, 'archive', 'fixYawControl_pre_upgrade.slx');
-    if ~exist(backup, 'file')
-        copyfile(mdlFile, backup);
-        fprintf('Backup written: %s\n', backup);
-    end
+    % (no backup copy: the model before these changes is in git, commit ccc9a48)
 
     % ---------------- structural changes ----------------
     fprintf('\n===== APPLYING CHANGES =====\n');

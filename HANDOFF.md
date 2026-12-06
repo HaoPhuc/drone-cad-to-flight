@@ -20,7 +20,7 @@ Stale reference and trim values from a previous run survived into the next one, 
 The model had no yaw path at all. Added `yaw_ref`, Q/E keys in `fly.m`, and a yaw loop in the model: yaw error → PID → motor mixer differential (commits `da19057`, `3cb29d7`).
 
 **After the user edited gains (Gain2/Gain3), the drone stopped flying.**
-This produced the first real debugging workflow: instead of guessing, build a scripted diagnostic that flies the model for a couple of seconds and prints verdicts. That became `checkflight.m` (commit `3013bd0`). Along the way a syntax error in it (an unescaped quote inside a string, MATLAB error at line 102) was fixed — worth remembering that MATLAB parse errors quote the offending string fragment and it is usually exactly what it says.
+This produced the first real debugging workflow: instead of guessing, build a scripted diagnostic that flies the model for a couple of seconds and prints verdicts. That became `checkflight.m` (now in `tools/`) (commit `3013bd0`). Along the way a syntax error in it (an unescaped quote inside a string, MATLAB error at line 102) was fixed — worth remembering that MATLAB parse errors quote the offending string fragment and it is usually exactly what it says.
 
 **Simulation time ran ~8x slower than real time.**
 The model had pacing enabled (the screenshot showed 0.12x). Pacing is nice for watching, useless for control testing. `fly` now runs the session with pacing off (and on a fixed-step ode4 solver at 1 ms) and restores the on-disk solver settings when it exits (commit `45bbadb`).
@@ -59,7 +59,7 @@ These were discovered while debugging, not reported by the user:
 Full list with numbers in `CHANGES.md`. In short:
 
 - **Root cause of "can't fly around":** `x_ref`/`y_ref` were constants at 0, so position hold always pulled the drone home and W/A/S/D only fought it. They are now integrators of `vx_cmd`/`vy_cmd`. `fly` writes a speed while a key is held, so the target slides and stops where you let go. A rate limiter (1.5 m/s²) and acceleration feedforward keep the stop clean (25 mm overshoot).
-- **Key directions were wrong:** the front props are at +y, so W used to fly backward and E turned left. Both are fixed, and movement is now relative to the nose (`headingToWorld.m`), which also closes old open problem 5.
+- **Key directions were wrong:** the front props are at +y, so W used to fly backward and E turned left. Both are fixed, and movement is now relative to the nose (first `headingToWorld.m`, later the model's `bodyToWorld` block), which also closes old open problem 5.
 - **Yaw seam:** the yaw error is wrapped (`yaw_err_wrap`). The old model spun about 2.5 turns and drifted 12 m when yawing through 180°.
 - **Key repeat bug** in `fly.m`: the two keys of an axis shared one counter, so held keys stepped every tick.
 - **Old open problem 3 (yaw overshoot):** solved by a gain sweep. P 3500→14000, damper 2500→7400; 1.6% overshoot, 1.26 s settle.
@@ -68,7 +68,7 @@ Full list with numbers in `CHANGES.md`. In short:
 - **Old open problem 6 (housekeeping):** legacy models are in `archive/`.
 - **Old open problem 1 (yaw pivots off-center):** checked the geometry. The four prop force points are symmetric about the body frame within 0.3 mm, the CoM is 0.1 mm off-axis horizontally (3.3 mm low), and the raw STEP extents are symmetric. So physically the drone spins about its center, and the remaining suspects are visual (camera angle, or old-model behaviour such as the seam spin). This still needs a look in Mechanics Explorer with the new model.
 
-New tooling: `flighttest.m` (7 scripted checks, temporary From Workspace inputs, everything on one Simscape-log time base, restores the model afterwards) and `upgradeModel.m` (applies the model changes, validates, and saves only if all checks pass).
+New tooling: `tools/flighttest.m` (7 scripted checks, temporary From Workspace inputs, everything on one Simscape-log time base, restores the model afterwards) and `tools/upgradeModel.m` (applies the model changes, validates, and saves only if all checks pass).
 
 Lessons from this round:
 - `simscape.logging.Series.time` is a method, so `series.time(:)` fails. Assign it first.
@@ -101,4 +101,4 @@ Lessons:
 - Use R2026b: `C:\Program Files\MATLAB\R2026b\bin\matlab.exe`. Run scripts with `matlab -batch`.
 - Validate any model change with a scripted sim **before** saving the `.slx`. Preserve the on-disk solver defaults (variable-step auto, StopTime inf, Simscape logging all) when saving — `fly` relies on overriding them at runtime, and checkflight-style scripts rely on the logging.
 - Keep reference blocks as plain numeric constants; `fly` writes them through the model workspace.
-- After any mixer or gain change, run `flighttest` (or `run_flighttest.bat`); all 10 checks must pass before saving.
+- After any mixer or gain change, run `addpath tools; flighttest` (or `tools/run_flighttest.bat`); all 10 checks must pass before saving.

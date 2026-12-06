@@ -27,7 +27,10 @@ function checkflight()
     % --- prepare the model -------------------------------------------
 
     % Models live in models/ next to this script
-    thisDir = fileparts(mfilename('fullpath'));
+    % this file lives in tools/; the project root is one folder up
+    thisDir = fileparts(fileparts(mfilename('fullpath')));
+    Simulink.fileGenControl('set', 'CacheFolder', fullfile(thisDir, 'build'), ...
+        'CodeGenFolder', fullfile(thisDir, 'build'), 'createDir', true);
     modelsDir = fullfile(thisDir, 'models');
     if exist(modelsDir, 'dir')
         addpath(modelsDir);

@@ -27,6 +27,7 @@ function [ok, results] = flighttest(which, mdl, quiet)
 % sim runs on fixed-step ode4 @ 1 ms with Simscape logging, everything is
 % read from the 6-DOF joint log on ONE time base, and afterwards the model
 % is put back exactly as it was. Output also goes to logs/flighttest.txt.
+% Run from the project root with: addpath tools; flighttest
 
 if nargin < 2 || isempty(mdl), mdl = 'fixYawControl'; end
 if nargin < 3, quiet = false; end
@@ -35,12 +36,17 @@ allCases = {'hover', 'forward', 'strafe', 'sprint', 'yawforward', 'turnmove', ..
 if nargin < 1 || isempty(which), which = allCases; end
 if ischar(which) || isstring(which), which = cellstr(which); end
 
-thisDir = fileparts(mfilename('fullpath'));
-addpath(thisDir);
+% this file lives in tools/; the project root is one folder up
+thisDir = fileparts(fileparts(mfilename('fullpath')));
 addpath(fullfile(thisDir, 'models'));
+% Simulink build files (fixYawControl.slxc, slprj/) go to build/ instead of
+% cluttering the project root
+Simulink.fileGenControl('set', 'CacheFolder', fullfile(thisDir, 'build'), ...
+    'CodeGenFolder', fullfile(thisDir, 'build'), 'createDir', true);
+
 if ~bdIsLoaded(mdl), load_system(mdl); end
 if getSimulinkBlockHandle([mdl '/v_fwd_cmd']) == -1
-    error('flighttest:oldModel', 'Model has no v_fwd_cmd block: run upgradeModel first.');
+    error('flighttest:oldModel', 'Model has no v_fwd_cmd block: run tools/upgradeModel first.');
 end
 
 ownDiary = strcmp(get(0, 'Diary'), 'off');

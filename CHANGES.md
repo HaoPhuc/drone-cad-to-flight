@@ -14,7 +14,7 @@ Reference and trim values from the previous run were saved in the model, so the 
 The model had no yaw path at all. Added a yaw reference, the Q/E keys, and a yaw loop: yaw error → PID → differential motor speeds in the mixer.
 
 **After editing gains, the drone stopped flying.**
-Guessing wasn't working, so `checkflight.m` was written: it flies the model for 2 s and prints verdicts (sinking, diverging, drifting, solver blow-up). This became the debugging method for everything after: test in a script first, then change the model.
+Guessing wasn't working, so `checkflight.m` (now in `tools/`) was written: it flies the model for 2 s and prints verdicts (sinking, diverging, drifting, solver blow-up). This became the debugging method for everything after: test in a script first, then change the model.
 
 **The simulation ran about 8x slower than real time.**
 Pacing and a slow variable-step solver were on. `fly` now borrows a fixed-step ode4 solver at 1 ms for the session and gives the model its own settings back afterwards.
@@ -90,7 +90,7 @@ A sweep retuned the altitude loop (P 2000, I 5, D 1400). Takeoff now settles at 
 
 ## How to check
 
-Run `flighttest` (or double-click `run_flighttest.bat`). It flies 10 scripted manoeuvres: hover, forward, strafe, sprint, turn then forward, turn while moving, turning through 180°, climb, climb while turning, and a fast turn. It prints PASS/FAIL with the measured numbers. All 10 pass. `upgradeModel.m` holds every model change and the gain sweeps. It saves the model only if all checks pass, and the model from before these changes is in `archive/fixYawControl_pre_upgrade.slx`.
+Run `addpath tools; flighttest` (or double-click `tools/run_flighttest.bat`). It flies 10 scripted manoeuvres: hover, forward, strafe, sprint, turn then forward, turn while moving, turning through 180°, climb, climb while turning, and a fast turn. It prints PASS/FAIL with the measured numbers. All 10 pass. `tools/upgradeModel.m` holds every model change and the gain sweeps, and it saves the model only if all checks pass. The model from before these changes is in git (commit `ccc9a48`).
 
 ## Still open
 
