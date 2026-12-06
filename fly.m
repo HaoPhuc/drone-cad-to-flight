@@ -10,13 +10,13 @@
 % captured no matter which window has focus and Mechanics Explorer can
 % stay in front the whole time.
 %
-%   UP / DOWN  : altitude (z) reference, +/- 0.05 m per step
-%   W / S      : pitch reference, +/- 0.5 deg per step (nose-down / nose-up)
-%   A / D      : roll reference,  +/- 0.5 deg per step (left / right)
-%   Q / E      : yaw reference,   +/- 1 deg per step (left / right)
+%   UP / DOWN  : altitude (z) reference, +/- 0.1 m per step
+%   W / S      : pitch reference, +/- 1 deg per step (nose-down / nose-up)
+%   A / D      : roll reference,  +/- 1 deg per step (left / right)
+%   Q / E      : yaw reference,   +/- 2 deg per step (left / right)
 %   ESC        : stop the simulation and end the flight
 %
-% Holding a key repeats its step about every 0.1 s. The reference values
+% Holding a key repeats its step about every 0.08 s. The reference values
 % are written directly into the 'z_ref', 'pitch_ref' and 'roll_ref'
 % Constant blocks and take effect immediately. The current references are
 % shown on one updating line in the command window.
@@ -100,9 +100,9 @@ function fly()
     blockYaw   = [modelName '/yaw_ref'];
 
     % Reference change applied per step (per key press / repeat tick)
-    stepZ     = 0.05;             % meters
-    stepAngle = deg2rad(0.5);     % radians (pitch / roll)
-    stepYaw   = deg2rad(1);       % radians (yaw: bigger step, sluggish axis)
+    stepZ     = 0.1;              % meters
+    stepAngle = deg2rad(1);       % radians (pitch / roll)
+    stepYaw   = deg2rad(2);       % radians (yaw: bigger step, sluggish axis)
 
     % Neutral takeoff references. fly always resets the model to these
     % before starting: if a previous session's references were saved into
@@ -116,7 +116,7 @@ function fly()
     pollInterval = 0.03;
 
     % A held key repeats its step at most once per this many seconds
-    repeatTime = 0.1;
+    repeatTime = 0.08;
 
     % Win32 virtual-key codes (must match keypoll.py usage)
     vkUp    = 38;    % VK_UP

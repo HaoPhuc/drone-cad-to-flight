@@ -33,13 +33,13 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
 1. Open MATLAB in this folder.
 2. Type `fly` in the command window. Mechanics Explorer opens with the drone assembled and the simulation starts.
 3. Use the keyboard:
-   - Up / Down — altitude, 0.05 m per step
-   - W / S — pitch, 0.5 deg per step
-   - A / D — roll, 0.5 deg per step
-   - Q / E — yaw, 1 deg per step (left / right)
+   - Up / Down — altitude, 0.1 m per step
+   - W / S — pitch, 1 deg per step
+   - A / D — roll, 1 deg per step
+   - Q / E — yaw, 2 deg per step (left / right)
    - Esc — stop the simulation and end the session
 
-The current altitude, pitch, and roll show on one line in the command window while you fly. Holding a key repeats its step about every 0.1 s.
+The current altitude, pitch, and roll show on one line in the command window while you fly. Holding a key repeats its step about every 0.08 s.
 
 The model also has position hold: the drone automatically returns to its takeoff spot (x = 0, y = 0). Pitch and roll keys make it lean and drift while held; release and it flies back and holds.
 
