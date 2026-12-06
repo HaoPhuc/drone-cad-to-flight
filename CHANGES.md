@@ -1,104 +1,100 @@
-# Changes — 6 Dec 2026, round 2: faster and no delay
+# CHANGES
 
-Goal: remove the lag between pressing a key and the drone reacting, and fly at real-drone speeds.
+Every problem this project has had so far, what caused it, and how it was solved. In order, from the first version to now (6 Dec 2026). The numbers come from simulation (`flighttest`, `checkflight`).
 
-## Why it felt delayed
+## Part 1: getting it to fly at all
 
-1. **Slow target acceleration.** The target speed ramped at only 1.5 m/s², so reaching even 1 m/s took 0.7 s.
-2. **Altitude and yaw were stepped references** (0.1 m or 2° every 0.08 s) feeding slow loops. Altitude lagged metres behind a fast climb: its D term only saw the measurement, so it braked against every commanded climb. Yaw lagged about 0.5 s, because its rate damper braked every commanded turn.
-3. **`fly` did about 10 Python calls per tick** and redrew the status line 50 times a second.
-4. **Motor saturation.** Pushing harder made a big yaw or tilt command drive two motors to 0 rpm. The drone lost thrust, tilted to 56–85° and drifted.
-5. **Slow attitude loop** (about 5 rad/s bandwidth), so fast tilt changes overshot.
+**The drone could not be controlled.**
+Nothing connected the keyboard to the model. Solved with `keypoll.py`, which reads the physical key state through the Windows API, so it works whichever window has focus. It is needed because this MATLAB rejects Java key listeners. `fly.m` starts the simulation, reads the keys and writes the references into the model while it runs.
 
-## What changed
+**The drone flew to the right right after takeoff.**
+Reference and trim values from the previous run were saved in the model, so the next run started by chasing an old offset. Solved by always resetting every reference to neutral before takeoff.
 
-**Keys are now rate commands** (`fly.m`, about 50 Hz loop, one keyboard read per tick, writes to the model only when a key changes):
+**There was no yaw control.**
+The model had no yaw path at all. Added a yaw reference, the Q/E keys, and a yaw loop: yaw error → PID → differential motor speeds in the mixer.
 
-| | Normal | Sport (hold Shift) |
-|---|---|---|
-| W/S, A/D | 15 m/s | 21 m/s |
-| Up | 6 m/s | 8 m/s |
-| Down | 6 m/s | 6 m/s |
-| Q/E | 90 °/s | 120 °/s |
+**After editing gains, the drone stopped flying.**
+Guessing wasn't working, so `checkflight.m` was written: it flies the model for 2 s and prints verdicts (sinking, diverging, drifting, solver blow-up). This became the debugging method for everything after: test in a script first, then change the model.
 
-The horizontal and climb speeds match the DJI Mavic 3 (Normal 15 m/s / Sport 21 m/s, 6–8 m/s up, 6 m/s down). The status line shows `RT x1.00` (simulated seconds per real second). Measured at about 1.0, so the sim keeps up.
+**The simulation ran about 8x slower than real time.**
+Pacing and a slow variable-step solver were on. `fly` now borrows a fixed-step ode4 solver at 1 ms for the session and gives the model its own settings back afterwards.
 
-**Model** (`upgradeModel` stages F, H, G):
-- `v_fwd_cmd` / `v_right_cmd` → `bodyToWorld` (rotates by the *target* heading) → acceleration limit 5 m/s² → position target, with smoothed acceleration feedforward.
-- `vz_cmd` → acceleration limit 4 m/s² → `z_ref` integrator (starts at 1.3 m, never below 0), with climb-rate and acceleration feedforward.
-- `yaw_rate_cmd` → acceleration limit 0.9 rad/s² (the most this airframe's props can deliver) → `yaw_ref` integrator, with rate feedforward.
-- Mixer priority: thrust > roll/pitch > yaw, and every motor stays at ≥ 10%.
-- Tilt limited to 35° combined (exact `atan`, not small-angle).
-- Gain sweeps:
+**The drone shot up or down while yawing.**
+Thrust grows with rpm squared. A yaw command speeds up two motors and slows the other two, which raises the sum of squares, so yawing added lift. Solved with a thrust-compensating mixer that rescales the four speeds so the sum of squares always matches the collective. Altitude change while climbing and yawing went from 5.6 cm to 0.
 
-| Loop | Before | After |
-|---|---|---|
-| attitude | P 300, D 100 | P 2500, D 400 |
-| altitude | P 200, I 2, D 263 | P 2000, I 5, D 1400 |
-| yaw | P 14000, damper 7400 | P 20000, damper 14000 |
+**The drone drifted while yawing.**
+Old trim values and cross-coupling between axes pushed it sideways. Solved by resetting trims, clamping the manual tilt, and retuning the position loop (P = 2, acceleration limited to 2.5 m/s²). A 2 m move then settled in about 3.3 s.
 
-## Results (all 10 checks pass)
+**Measurements disagreed with each other.**
+Numbers from the Simscape log and from Simulink taps showed fake delays and spikes. The two logs sample on different time grids, and the log stores angular velocity in deg/s, not rad/s. Lesson: measure everything from one log, on one time base. All tests now do this.
 
-| | Result |
-|---|---|
-| W tap (1 m/s) | half speed **0.20 s** after press, stopped **0.30 s** after release |
-| Sprint 15 m/s for 6 s | ends exactly 90.00 m ahead, max tilt 31°, 0 mm altitude loss |
-| Turn while flying 5 m/s | tilt ≤ 34°, settles cleanly |
-| Climb 6 m/s for 2 s | +12.00 m, 47 mm overshoot, settled 1.27 s after release |
-| Hover / takeoff | 1.302 m, no overshoot (was 1.407 m) |
-| 90°/s turn | 4.8° behind target at release, 4.4° overshoot |
+## Part 2: controllable in all directions
 
-Getting to full speed takes time, as on a real drone: 0 → 15 m/s takes about 3 s at 5 m/s², and stopping from 15 m/s takes about 3 s. Yaw ramps up over about 1.7 s, because this airframe's props can only produce a small yaw torque.
+**You could not fly anywhere: the drone always went back to (0, 0).**
+This was the main problem. The position targets `x_ref` and `y_ref` were fixed at 0, and `fly` never changed them. W/A/S/D only added a tilt, and position hold fought against it: the drone leaned about 0.7 m and got pulled home. Solved by turning the targets into integrators of a speed command. Holding a key makes the target slide, and releasing it leaves the target (and the drone) where it is.
 
----
+**W flew backward and E turned left.**
+The prop frames named "front" sit at +y, so the nose is +y. W raised the pitch reference, which lifts the nose and flies backward. E added positive yaw, which is a left (counter-clockwise) turn. Both were flipped. On top of that, "forward" now follows the nose instead of the world axes, so after a 90° turn W still flies where the nose points.
 
-# Changes — 6 Dec 2026, round 1: controllable in all directions
+**Turning past 180° made the drone go wild.**
+The yaw error was never wrapped. When the target heading jumped from +180° to -180°, the controller saw a 360° error and spun the long way round. In a test the old model spun about 2.5 turns the wrong way and drifted 12 m. Solved by wrapping the yaw error into ±180° (block `yaw_err_wrap`), so the drone always turns the short way.
 
-Goal: make the drone controllable in every direction.
+**Held keys repeated much faster than intended.**
+In `fly.m` the two keys of an axis shared one repeat counter, so the key that was up reset it on every tick. Solved by giving each key its own counter. In round 3 the whole step/repeat idea was replaced by rate commands.
 
-## What was wrong
+**The drone overshot about 25 cm when a move key was released.**
+The position loop (PD on a double integrator) always lags a moving target and catches up by overshooting when the target stops. Limiting the target's acceleration barely helped. Solved by feeding the target's acceleration forward into the position loop, so the drone accelerates together with its target. Overshoot went from 226 mm to 25 mm.
 
-1. **You couldn't fly anywhere.** Position hold always pulled the drone back to (0, 0), because `x_ref` and `y_ref` were fixed at 0 and `fly.m` never changed them. W/A/S/D only added a tilt that position hold fought against, so the drone leaned about 0.7 m and then got pulled back.
-2. **W/S were backwards.** The front props are at +y (block names *front left/right*). W raised `pitch_ref`, which lifts the nose, so W flew the drone backward.
-3. **Q/E were backwards.** E added positive yaw. Positive yaw turns counter-clockwise seen from above, which is a left turn, so E turned left.
-4. **Turning past 180° made it go wild.** The yaw error was never wrapped, so when the reference jumped from +180 to −180 the controller saw a 360° error. Test result on the old model: it spun about 2.5 turns the wrong way and drifted **12 m** away.
-5. **Held keys repeated too fast.** Both keys of an axis shared one repeat counter, and the released key reset it every tick. Held keys stepped about every 0.03 s instead of every 0.08 s.
-6. **Directions didn't turn with the drone.** Manual tilt was in world axes, so after a 90° turn "forward" went sideways.
-7. **Yaw overshoot.** About 13%, taking 3.9 s to settle.
-8. **`checkflight.m`** compared deg/s values against rad/s limits, and it left the model with its test settings.
+**Yaw overshot about 13% and took 3.9 s to settle.**
+A gain sweep picked faster, better-damped yaw gains. Overshoot went to 1.6% and settling to 1.3 s.
 
-## What changed
+**Altitude dipped while moving sideways.**
+Tilting to move points part of the thrust sideways. The mixer now raises the collective by 1/sqrt(cos(roll)·cos(pitch)).
 
-**Model** (`models/fixYawControl.slx`, changed by `upgradeModel.m`; old file in `archive/fixYawControl_pre_upgrade.slx`)
-- `x_ref` / `y_ref` are now **Integrators** fed by new speed inputs `vx_cmd` / `vy_cmd` (m/s). Holding a key moves the target, and releasing it leaves the target (and the drone) where it is.
-- `vx_slew` / `vy_slew` limit how fast the target speeds up or slows down (1.5 m/s²).
-- `ax_ff` / `ay_ff` feed the target's acceleration forward into the position loop. Overshoot when stopping dropped from 226 mm to 25 mm.
-- `yaw_err_wrap` wraps the yaw error into ±180°, so the drone always turns the short way.
-- The motor mixer gets roll/pitch and boosts thrust by 1/√(cos·cos) when tilted, so it doesn't sink while moving sideways.
-- Yaw gains were retuned by a sweep: `PID Controller3` P went from 3500 to 14000, and the damper `Gain` from 2500 to 7400. Overshoot is now 1.6% (was 13%), and it settles in 1.3 s (was 3.9 s).
+**`checkflight.m` gave wrong verdicts.**
+It compared angular velocity in deg/s against rad/s limits. It now asks the log for rad/s explicitly and restores the model's settings when it is done.
 
-**Scripts**
-- `fly.m` was rewritten. W/S = forward/back and A/D = left/right, both relative to where the nose points. Up/Down = altitude, Q/E = turn left/right. Each key has its own repeat counter, and the altitude command can't go below 0. Simscape logging is off during flights (it was slowing the sim), and every setting fly borrows is given back afterwards.
-- `headingToWorld.m` (new) is the one place that converts forward/right into world x/y. Both `fly` and the tests use it. (Retired in round 2, when the model took over this job; now in `archive/`.)
-- `flighttest.m` (new) runs 7 scripted flights and prints PASS/FAIL. Run it after any model change.
-- `upgradeModel.m` (new) is the script that made the model changes. It is safe to rerun, and it saves only if all tests pass.
-- `checkflight.m`: unit bug fixed (reads rad/s explicitly), it restores the model settings afterwards, and the stale messages are updated.
-- `run_flighttest.bat` runs the tests without opening the MATLAB window.
+**Yaw seemed to pivot off-centre.**
+Checked against the geometry. The prop force points are symmetric about the body frame within 0.3 mm and the centre of mass is within 0.1 mm horizontally, so the drone physically spins about its centre. The off-centre look came from the old bugs above (seam spin, world-frame tilt) or from the camera angle.
 
-**Housekeeping**
-- The old experiment models moved from `models/` to `archive/`.
-- `logs/` was added to `.gitignore`.
+## Part 3: no delay, real-drone speeds
 
-## Test results (after the change)
+**Pressing a key had a noticeable delay.**
+There were several causes, and each was fixed:
 
-| Check | Result |
-|---|---|
-| hover | 0.0 mm drift |
-| forward (W for 2 s) | ends at (0, 2.00) m, 25 mm overshoot |
-| strafe (D for 2 s) | ends at (2.00, 0) m, 25 mm overshoot |
-| turn left 90°, then W | heading 90.0°, ends at (−2.00, 0) m, i.e. along the new nose |
-| keep turning through 180° | turns +210° the short way (old model: −897°, 12 m drift) |
-| climb 1 m while turning | 0.0 mm sideways drift |
-| 10° yaw step | 1.6% overshoot, 1.26 s settle |
+- The target speed could only change by 1.5 m/s², so even 1 m/s took 0.7 s. It is now 5 m/s², which is about 27° of tilt, similar to camera drones.
+- Altitude and yaw were small steps (0.1 m and 2° every 0.08 s) fed to slow loops. Every key is now a rate command (`v_fwd_cmd`, `v_right_cmd`, `vz_cmd`, `yaw_rate_cmd`). The model integrates it into the target, with an acceleration limit and feedforward.
+- The altitude loop only differentiates the measurement, so it braked against every commanded climb. Solved by feeding the target climb rate forward with the same gain. Changing the controller setting `c` to 1 was tried, but it kicks the drone at startup.
+- The yaw damper braked every commanded turn. Solved by feeding the turn rate forward through the same gain.
+- `fly` made about 10 Python calls per tick and redrew the status line 50 times a second. It now reads all keys in one call (`keys_down`) and only writes to the model when a key changes.
 
-Full log: `logs/upgrade_log_clean.txt`.
+Result: a W tap reaches half speed 0.2 s after the press and stops 0.3 s after the release. Altitude settles 1.3 s after a 12 m climb. A turn is about 5° behind its target. The sim itself runs at about 1x real time: the status line shows `RT x1.00`.
+
+**The drone was too slow compared with real drones.**
+Speeds now match a DJI Mavic 3: Normal 15 m/s horizontal, 6 m/s up and down. Sport (hold Shift) is 21 m/s, 8 m/s up, 6 m/s down. Turning is 90°/s, or 120°/s in Sport. A 6 s sprint at 15 m/s ends exactly 90.00 m ahead with no altitude loss.
+
+**At speed the drone flipped or tilted to 56–85°.**
+Big yaw or tilt commands drove two motors to 0 rpm, so thrust collapsed. Solved like a real flight controller: the mixer gives priority to thrust, then roll/pitch, then yaw, and keeps every motor at 10% or more of the collective. The tilt reference also uses the exact atan (not the small-angle a/g), and the combined tilt is capped at 35°.
+
+**Fast tilt changes overshot.**
+The roll/pitch loops were slow (about 5 rad/s). A sweep picked P 2500, D 400, and the acceleration feedforward is now smoothed over 0.15 s so it doesn't kick. Max tilt in the sprint dropped from 56° to 31°.
+
+**The sprint ended 2 m off to the side.**
+A 1–2° heading wobble during hard acceleration bent the 90 m path. "Forward" now follows the target heading, not the measured heading.
+
+**Fast turns overshot by up to 80°.**
+These props can only make a small yaw torque, about 1 rad/s² of yaw acceleration. Asking for more saturated the motors. The yaw acceleration limit is now 0.9 rad/s², with retuned gains (P 20000, damper 14000). Overshoot is now 4.4°. The cost is that a turn takes about 1.7 s to reach full rate, which is a physical limit of this airframe.
+
+**Altitude overshot 10 cm on takeoff.**
+A sweep retuned the altitude loop (P 2000, I 5, D 1400). Takeoff now settles at 1.30 m with no overshoot.
+
+## How to check
+
+Run `flighttest` (or double-click `run_flighttest.bat`). It flies 10 scripted manoeuvres: hover, forward, strafe, sprint, turn then forward, turn while moving, turning through 180°, climb, climb while turning, and a fast turn. It prints PASS/FAIL with the measured numbers. All 10 pass. `upgradeModel.m` holds every model change and the gain sweeps. It saves the model only if all checks pass, and the model from before these changes is in `archive/fixYawControl_pre_upgrade.slx`.
+
+## Still open
+
+- The Mechanics Explorer camera doesn't follow the drone. At 15 m/s it leaves the view in about a second.
+- Physics simplifications: no motor lag, prop inflow ignored, 5.43 kg CAD mass, no air drag on the body.
+- Turning is slow to ramp up (yaw torque limit of the props).
+- The blocks added by `upgradeModel` overlap on the Simulink canvas (cosmetic).
