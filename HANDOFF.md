@@ -88,13 +88,19 @@ Lessons:
 - A sweep is only as good as its test: the first altitude sweep was invalid because the expected climb height ignored the acceleration ramp.
 - Opening MATLAB through computer use (`open_application`) starts a NEW instance each time; click the existing window instead.
 
+## Model layout (tidied 6 Dec 2026)
+
+`tools/tidyModel.m` grouped the flat diagram into subsystems: Targets, Position control, Attitude control, Yaw control, Altitude control, Mixer and Plant (all Simscape blocks plus the sensors). Ports are named after their signals. Only blocks moved, and all 10 `flighttest` checks give identical numbers. Consequences for scripts:
+- The command blocks `fly` writes (`v_fwd_cmd`, `v_right_cmd`, `vz_cmd`, `yaw_rate_cmd`, `pitch_ref`, `roll_ref`) are still on the top level.
+- The Simscape log is now nested: `out.simlog.Plant.x6_DOF_Joint`. `flighttest` and `checkflight` handle both layouts.
+- `upgradeModel` refuses to run on the tidied model (its block paths assume the flat layout). It's kept as a record of how the model was changed.
+
 ## Open problems
 
 1. **Camera does not follow the drone.** At 15–21 m/s it leaves the Mechanics Explorer view in about a second. Add a tracking camera there (Camera Manager), or a camera frame attached to the body.
 2. **Physics realism (unchanged):** no motor/rotor lag, prop inflow ports open, 5.43 kg CAD mass, no aerodynamic drag on the body (so top speed is limited only by the commanded speed). Gains are optimistic for hardware.
 3. **Yaw authority is low** (about 1 rad/s² max), so turns take about 1.7 s to reach full rate. That's physical for these props; bigger props or more prop torque would be needed.
 4. **Unit note:** the yaw damper's PS-Simulink converter has unit `inherit` and outputs rad/s, while the simlog shows deg/s. Set it explicitly to `rad/s`.
-5. **Diagram layout:** blocks added by `upgradeModel` are auto-placed and overlap on the canvas (cosmetic only).
 
 ## How to work on this repo
 

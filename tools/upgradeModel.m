@@ -65,6 +65,11 @@ try
     else
         load_system(mdl);
     end
+    if getSimulinkBlockHandle([mdl '/Plant']) ~= -1
+        fprintf(['The model is already upgraded and tidied into subsystems ' ...
+            '(tidyModel). Nothing to do.\nUPGRADE_DONE_OK\n']);
+        return;
+    end
     mdlFile = get_param(mdl, 'FileName');
     fprintf('Model file: %s\n', mdlFile);
 

@@ -88,6 +88,9 @@ function checkflight()
     % as x6_DOF_Joint (leading digit -> x, spaces/dashes -> underscores).
 
     simlog = out.simlog;
+    if simlog.hasChild('Plant')     % tidied model: Simscape blocks live in Plant
+        simlog = simlog.Plant;
+    end
 
     try
         j = simlog.x6_DOF_Joint;

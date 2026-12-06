@@ -152,7 +152,11 @@ finish();
         assignin('base', 'tst_yaw_rate_cmd', [t zoh(c.yr, t)]);
         set_param(mdl, 'StopTime', num2str(c.T));
         out = sim(mdl);
-        j = out.simlog.x6_DOF_Joint;
+        try
+            j = out.simlog.Plant.x6_DOF_Joint;   % tidied model
+        catch
+            j = out.simlog.x6_DOF_Joint;         % flat model
+        end
         d.t = col(j.Px.p.series.time);
         d.x = col(j.Px.p.series.values('m'));
         d.y = col(j.Py.p.series.values('m'));
@@ -248,7 +252,8 @@ finish();
         y = rad2deg(unwrap(d.yaw));
         % the target heading itself ramps up and down (yaw_rate_slew), so
         % rebuild it to measure how far the drone is behind it
-        a = str2double(get_param([mdl '/yaw_rate_slew'], 'RisingSlewLimit'));
+        slew = find_system(mdl, 'Name', 'yaw_rate_slew');
+        a = str2double(get_param(slew{1}, 'RisingSlewLimit'));
         cmd = zoh([0 0; 3 deg2rad(90); 5 0], d.t);
         w = zeros(size(d.t)); ref = zeros(size(d.t));
         for n = 2:numel(d.t)

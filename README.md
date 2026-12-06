@@ -20,11 +20,12 @@ CAD a drone in SOLIDWORKS, import it into Simscape Multibody, and fly it in simu
   - `checkflight.m` — quick 2-second "why doesn't it fly" diagnostic.
   - `upgradeModel.m` — the script that made all model changes and tuned the gains (already applied; safe to rerun).
   - `run_flighttest.bat` — runs `flighttest` without the MATLAB window.
+  - `tidyModel.m` — grouped the model into those subsystems (already applied).
   - `setup.ps1`, `checkSetup.m` — used by `setup.bat`; `checkSetup` can also be run on its own.
 - `setup.bat`, `requirements.txt` — one-time setup for a new computer (see below).
 - `CHANGES.md` — what changed on 6 Dec 2026 and why (two rounds).
 - models/
-  - `fixYawControl.slx` — the drone model.
+  - `fixYawControl.slx` — the drone model. The top level reads left to right: keyboard commands (written by `fly`) → Targets → Position control → Attitude, Yaw and Altitude control → Mixer → Plant (the Simscape drone), with the measurements fed back. Double-click a block to look inside.
 - cad/
   - `drone_final_2.STEP` — full drone assembly (neutral STEP format).
   - `body.SLDPRT`, `cap.SLDPRT`, `motor.SLDPRT`, `stand.SLDPRT`, `wing.SLDPRT` — SOLIDWORKS source parts.

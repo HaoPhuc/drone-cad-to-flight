@@ -88,6 +88,11 @@ These props can only make a small yaw torque, about 1 rad/s² of yaw acceleratio
 **Altitude overshot 10 cm on takeoff.**
 A sweep retuned the altitude loop (P 2000, I 5, D 1400). Takeoff now settles at 1.30 m with no overshoot.
 
+## Part 4: a readable model
+
+**The diagram was a flat tangle of about 90 blocks.**
+`tools/tidyModel.m` grouped it into subsystems that follow the signal flow: keyboard commands → Targets → Position control → Attitude, Yaw and Altitude control → Mixer → Plant (the Simscape drone), with the measurements fed back. Every port is named after its signal (`x target`, `heading target`, `u_roll`, `motor 1 FL`, `rotZ`…). Only blocks moved; all 10 flight checks give exactly the same numbers as before.
+
 ## How to check
 
 Run `addpath tools; flighttest` (or double-click `tools/run_flighttest.bat`). It flies 10 scripted manoeuvres: hover, forward, strafe, sprint, turn then forward, turn while moving, turning through 180°, climb, climb while turning, and a fast turn. It prints PASS/FAIL with the measured numbers. All 10 pass. `tools/upgradeModel.m` holds every model change and the gain sweeps, and it saves the model only if all checks pass. The model from before these changes is in git (commit `ccc9a48`).
@@ -97,4 +102,3 @@ Run `addpath tools; flighttest` (or double-click `tools/run_flighttest.bat`). It
 - The Mechanics Explorer camera doesn't follow the drone. At 15 m/s it leaves the view in about a second.
 - Physics simplifications: no motor lag, prop inflow ignored, 5.43 kg CAD mass, no air drag on the body.
 - Turning is slow to ramp up (yaw torque limit of the props).
-- The blocks added by `upgradeModel` overlap on the Simulink canvas (cosmetic).
