@@ -4,7 +4,7 @@ Notes for anyone (including future me) picking up this project: what was broken,
 
 ## The project
 
-A quadcopter built from CAD, imported into Simscape Multibody (`models/fixYawControl.slx`), flown from the MATLAB command line with `fly` (`fly.m` + `keypoll.py` for keyboard input). The user controls it with WASD (move), arrow keys (tilt), Q/E (yaw), and space/shift or similar for altitude — see the README for the exact keys.
+A quadcopter built from CAD, imported into Simscape Multibody (`models/fixYawControl.slx`), flown from the MATLAB command line with `fly` (`fly.m` + `keypoll.py` for keyboard input). The user flies it with W/S/A/D (move along / across the nose), Up/Down (climb), Q/E (turn) and Shift (Sport). Every key is a rate command. See the README for details.
 
 Everything here was done on R2026b. Older MATLAB (R2025b) cannot load the model. MATLAB on this machine rejects Java subclassing, so keyboard input goes through a small Python helper (`keypoll.py`) loaded with `py.importlib`.
 
@@ -54,28 +54,51 @@ These were discovered while debugging, not reported by the user:
 - **World-frame manual tilt.** Manual pitch/roll references are in the world frame, so at large yaw angles "forward" no longer means the drone's forward. A clamp limits the damage; a proper fix is yaw-compensating the manual references.
 - **MATLAB scripting gotchas** (cost real time, recorded here to save the next person): `find_system` returns mixed cell/char — normalize every entry; MATLAB Function block outports have empty names — tap by port index; To Workspace returns timeseries objects; PIDs are named like `PID Controller3`, not `PID3`; paced `sim` inside `-batch` produces garbled logs — always disable pacing in test scripts; sims longer than ~300 s must run as a background process, not a blocking shell call.
 
+## Update 6 Dec 2026: controllable in all directions
+
+Full list with numbers in `CHANGES.md`. In short:
+
+- **Root cause of "can't fly around":** `x_ref`/`y_ref` were constants at 0, so position hold always pulled the drone home and W/A/S/D only fought it. They are now integrators of `vx_cmd`/`vy_cmd`. `fly` writes a speed while a key is held, so the target slides and stops where you let go. A rate limiter (1.5 m/s²) and acceleration feedforward keep the stop clean (25 mm overshoot).
+- **Key directions were wrong:** the front props are at +y, so W used to fly backward and E turned left. Both are fixed, and movement is now relative to the nose (`headingToWorld.m`), which also closes old open problem 5.
+- **Yaw seam:** the yaw error is wrapped (`yaw_err_wrap`). The old model spun about 2.5 turns and drifted 12 m when yawing through 180°.
+- **Key repeat bug** in `fly.m`: the two keys of an axis shared one counter, so held keys stepped every tick.
+- **Old open problem 3 (yaw overshoot):** solved by a gain sweep. P 3500→14000, damper 2500→7400; 1.6% overshoot, 1.26 s settle.
+- **Old open problem 4 (altitude dip while moving):** tilt compensation in the mixer. No dip in the move tests.
+- **Old open problem 2 (`checkflight` units):** it reads `values('rad/s')` now and restores settings.
+- **Old open problem 6 (housekeeping):** legacy models are in `archive/`.
+- **Old open problem 1 (yaw pivots off-center):** checked the geometry. The four prop force points are symmetric about the body frame within 0.3 mm, the CoM is 0.1 mm off-axis horizontally (3.3 mm low), and the raw STEP extents are symmetric. So physically the drone spins about its center, and the remaining suspects are visual (camera angle, or old-model behaviour such as the seam spin). This still needs a look in Mechanics Explorer with the new model.
+
+New tooling: `flighttest.m` (7 scripted checks, temporary From Workspace inputs, everything on one Simscape-log time base, restores the model afterwards) and `upgradeModel.m` (applies the model changes, validates, and saves only if all checks pass).
+
+Lessons from this round:
+- `simscape.logging.Series.time` is a method, so `series.time(:)` fails. Assign it first.
+- `SimscapeLogDecimation` must be set as a number, not a string.
+- With nested functions, an `onCleanup` runs after the shared variables are destroyed. Use try/catch.
+- Set `SimMechanicsOpenEditorOnUpdate` to off for scripted sims, or Mechanics Explorer pops up on every run.
+- With a type-2 position loop (PD on a double integrator), any ramping target must overshoot unless the target's acceleration is fed forward. Rate limiting alone barely helps (226 → 226 mm). Feedforward fixed it (25 mm).
+
+## Update 6 Dec 2026, round 2: no delay, real-drone speeds
+
+Details and numbers are in `CHANGES.md`. Architecture now: `fly` writes four rate commands (`v_fwd_cmd`, `v_right_cmd`, `vz_cmd`, `yaw_rate_cmd`). Each goes through a rate limiter (acceleration limit) into an integrator that *is* the target (`x_ref`/`y_ref` via `bodyToWorld`, `z_ref`, `yaw_ref`), with acceleration or rate feedforward into the loops. The mixer prioritises thrust > roll/pitch > yaw. Gains were re-tuned by sweeps in `upgradeModel` (G2 attitude, G altitude, G3 yaw).
+
+Lessons:
+- The altitude PID has `c = 0` (D on the measurement), so it brakes against any commanded climb. Setting `c = 1` gives a huge kick at t = 0, because the target starts at 1.3 m with the drone on the ground. Use explicit rate feedforward with gain D instead.
+- Motor saturation was the real cause of the "flips at speed / huge yaw overshoot". Fix it with mixer priority, and keep the yaw acceleration limit at or below the airframe's yaw authority (about 1 rad/s²).
+- If the per-axis tilt clamp allows about 45° on diagonals or while turning, clamp the combined tilt instead.
+- A sweep is only as good as its test: the first altitude sweep was invalid because the expected climb height ignored the acceleration ramp.
+- Opening MATLAB through computer use (`open_application`) starts a NEW instance each time; click the existing window instead.
+
 ## Open problems
 
-**1. Yaw still "looks" like it rotates about the wrong axis.**
-In simulation, a hover yaw wanders only 4 mm, which is as close to a perfect in-place spin as the model can measure. So if the user still sees an off-axis rotation in Mechanics Explorer, the prime suspect is the CAD origin sitting off the visual center of the body — the drone would then pivot around a point that is not its middle. This needs human eyes: confirm whether the drone pivots off-center, wobbles, or curves when yawing while moving. If confirmed, the fix is moving the model's reference frame to the visual center.
-
-**2. `checkflight.m` thresholds are wrong by a unit.**
-Its angular-rate limits were written assuming rad/s but the log is deg/s. Update the numbers (roughly 57x larger) or convert the signal.
-
-**3. Yaw response has ~13% overshoot and takes 2.5-3 s to fully settle.**
-Acceptable now, but if it bothers anyone: raise `PID Controller3` P (currently 3500) slightly, or add a small D term, or increase the yaw damper `Gain` (currently 2500). Change one knob at a time and re-run the validation sims.
-
-**4. Altitude dips ~8 cm during fast position moves.**
-Inherent to tilt-to-translate: accelerating forward requires tilting, which steals thrust from the vertical axis. The altitude PID recovers it. A feedforward tilt-compensation term in the mixer would remove most of it.
-
-**5. Manual tilt is world-frame at large yaw** (see above). Yaw-compensate the manual pitch/roll references in `fly.m` / `posToTilt` if it becomes annoying.
-
-**6. Housekeeping.**
-`models/` still holds legacy experiments (`fourmotor.slx`, `fourmotor_correctmotor.slx`, `hover model.slx`, `pidtest.slx`, `fixYawControl.slx.original`) that could move to `archive/`. A stale `fixYawControl.slx.autosave` and a `fixYawControl.slx.bak` backup may still be on disk and can be deleted once the current model is trusted. `slprj/`, `__pycache__/`, and `fixYawControl.slxc` are build artifacts.
+1. **Camera does not follow the drone.** At 15–21 m/s it leaves the Mechanics Explorer view in about a second. Add a tracking camera there (Camera Manager), or a camera frame attached to the body.
+2. **Physics realism (unchanged):** no motor/rotor lag, prop inflow ports open, 5.43 kg CAD mass, no aerodynamic drag on the body (so top speed is limited only by the commanded speed). Gains are optimistic for hardware.
+3. **Yaw authority is low** (about 1 rad/s² max), so turns take about 1.7 s to reach full rate. That's physical for these props; bigger props or more prop torque would be needed.
+4. **Unit note:** the yaw damper's PS-Simulink converter has unit `inherit` and outputs rad/s, while the simlog shows deg/s. Set it explicitly to `rad/s`.
+5. **Diagram layout:** blocks added by `upgradeModel` are auto-placed and overlap on the canvas (cosmetic only).
 
 ## How to work on this repo
 
 - Use R2026b: `C:\Program Files\MATLAB\R2026b\bin\matlab.exe`. Run scripts with `matlab -batch`.
 - Validate any model change with a scripted sim **before** saving the `.slx`. Preserve the on-disk solver defaults (variable-step auto, StopTime inf, Simscape logging all) when saving — `fly` relies on overriding them at runtime, and checkflight-style scripts rely on the logging.
 - Keep reference blocks as plain numeric constants; `fly` writes them through the model workspace.
-- After any mixer or gain change, re-run the standard checks: fresh-load hover (expect drift under ~1 cm), 2 m position step, 10 degree yaw step, and yaw-during-climb (expect no altitude coupling).
+- After any mixer or gain change, run `flighttest` (or `run_flighttest.bat`); all 10 checks must pass before saving.

@@ -37,6 +37,9 @@ VK_A = 0x41       # A           -> roll left
 VK_S = 0x53       # S           -> pitch nose-up
 VK_D = 0x44       # D           -> roll right
 VK_ESCAPE = 0x1B  # Esc         -> stop the flight
+VK_Q = 0x51       # Q           -> turn left
+VK_E = 0x45       # E           -> turn right
+VK_SHIFT = 0x10   # Shift       -> sport mode (hold)
 
 
 def key_down(vk: int) -> bool:
@@ -47,3 +50,16 @@ def key_down(vk: int) -> bool:
     with 0x8000 ignores the unreliable low bit (see CAVEATS above).
     """
     return bool(_user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def keys_down(vks) -> int:
+    """Bitmask of which keys in the list vks are held: bit i set = vks[i] down.
+
+    fly.m calls this ONCE per tick for all its keys (one MATLAB->Python
+    round trip instead of one per key), which keeps the loop fast.
+    """
+    mask = 0
+    for i, vk in enumerate(vks):
+        if _user32.GetAsyncKeyState(int(vk)) & 0x8000:
+            mask |= 1 << i
+    return mask

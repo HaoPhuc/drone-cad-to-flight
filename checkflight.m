@@ -11,19 +11,18 @@
 %   [SINKING]    a translational axis dropped: some propellers thrust
 %                downward (spin/thrust sign mismatch)
 %   [DIVERGING]  angular velocity grew: an attitude/yaw loop is unstable
-%                (prime suspect: the -100 yaw-rate damper sign)
+%                (prime suspect: the sign of the yaw-rate damper 'Gain')
 %   [DRIFT]      a translational axis slid sideways
 %   [SOLVER]     NaN values: the 1 ms fixed step is too large
 %
 % The model's current in-memory state is used, so run it right after
-% making changes. The model is left dirty (solver/references changed);
-% do not save it afterwards unless you want those diagnostic settings.
+% making changes. The solver/logging settings it borrows are given back
+% when it finishes. For the full set of flight checks use flighttest.
 
 function checkflight()
 
     modelName = 'fixYawControl';
     runTime = '2';        % seconds of simulated time
-    lightAero = true;     % coarsen propeller discretization for speed
 
     % --- prepare the model -------------------------------------------
 
@@ -45,11 +44,20 @@ function checkflight()
         pause(0.5);
     end
 
-    % Neutral takeoff references
-    set_param([modelName '/z_ref'],     'Value', '1.3');
-    set_param([modelName '/pitch_ref'], 'Value', '0');
-    set_param([modelName '/roll_ref'],  'Value', '0');
-    set_param([modelName '/yaw_ref'],   'Value', '0');
+    % Neutral takeoff: no commands (the model starts its targets at
+    % z = 1.3 m, heading 0, home (0, 0))
+    for v = {'v_fwd_cmd', 'v_right_cmd', 'vz_cmd', 'yaw_rate_cmd', 'pitch_ref', 'roll_ref'}
+        if getSimulinkBlockHandle([modelName '/' v{1}]) ~= -1
+            set_param([modelName '/' v{1}], 'Value', '0');
+        end
+    end
+
+    % Borrow solver/logging settings and give them back at the end
+    names = {'SolverType', 'Solver', 'FixedStep', 'StopTime', ...
+        'EnablePacing', 'SimscapeLogType'};
+    saved = cellfun(@(n) get_param(modelName, n), names, ...
+        'UniformOutput', false);
+    restoreObj = onCleanup(@() restoreSettings(modelName, names, saved)); %#ok<NASGU>
 
     % Untethered fast run
     set_param(modelName, 'EnablePacing', 'off');
@@ -62,19 +70,6 @@ function checkflight()
     set_param(modelName, 'SolverType', 'Fixed-step');
     set_param(modelName, 'Solver', 'ode4');
     set_param(modelName, 'FixedStep', '1e-3');
-
-    % Lighter propeller aerodynamics for diagnostic speed (in-memory only)
-    if lightAero
-        props = find_system(modelName, 'Regexp', 'on', 'Name', 'Propeller');
-        for i = 1:numel(props)
-            try
-                set_param(props{i}, 'n_azimuthal_discretization', '3');
-                set_param(props{i}, 'n_blade_discretization', '4');
-            catch
-                % parameter not present on this block revision
-            end
-        end
-    end
 
     % Log all Simscape variables so the joint state can be read back
     set_param(modelName, 'SimscapeLogType', 'all');
@@ -107,14 +102,18 @@ function checkflight()
 
     fprintf('--- joint position (start -> end | min..max) ---\n');
     for i = 1:3
-        v = squeeze(j.(prims{i}).p.series.values);
+        v = squeeze(j.(prims{i}).p.series.values('m'));
         pos{i} = v(:);
         fprintf('  %-8s %10.4g -> %10.4g  [%10.4g .. %10.4g]\n', ...
             labels{i}, v(1), v(end), min(v), max(v));
     end
 
-    % Angular velocity of the body frame (rad/s), 3 columns
-    w = squeeze(j.S.w.series.values);
+    % Angular velocity of the body frame, 3 columns. The log stores it in
+    % deg/s, so ask for rad/s explicitly (the thresholds below are rad/s).
+    w = squeeze(j.S.w.series.values('rad/s'));
+    if size(w, 2) ~= 3 && size(w, 1) == 3
+        w = w.';
+    end
 
     fprintf('\n--- angular velocity (rad/s) ---\n');
     if isvector(w)
@@ -168,9 +167,9 @@ function checkflight()
             wz = w(:, 3);
             if max(abs(wz)) > 3 || abs(wz(end)) > 1
                 fprintf(['  [DIVERGING] yaw rate reached %.3g rad/s: ' ...
-                    'the yaw loop is unstable - the -100 yaw-rate ' ...
-                    'damper sign does not match the torque direction. ' ...
-                    'Try flipping the sign of Gain (100) or of all ' ...
+                    'the yaw loop is unstable - the yaw-rate damper ' ...
+                    '(block Gain) sign does not match the torque ' ...
+                    'direction. Try flipping its sign or the sign of all ' ...
                     'four u_yaw terms in the mixer.\n'], max(abs(wz)));
             end
             for c = [1 2]
@@ -212,4 +211,16 @@ function checkflight()
     end
 
     disp('CHECKFLIGHT_DONE');
+end
+
+function restoreSettings(modelName, names, saved)
+    try
+        set_param(modelName, 'SolverType', saved{1}, 'Solver', saved{2}, ...
+            'FixedStep', saved{3});
+        for k = 4:numel(names)
+            set_param(modelName, names{k}, saved{k});
+        end
+    catch ME
+        fprintf(2, 'checkflight: could not restore settings: %s\n', ME.message);
+    end
 end
