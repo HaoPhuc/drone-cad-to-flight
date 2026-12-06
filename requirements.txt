@@ -1,0 +1,32 @@
+# drone-cad-to-flight - what you need, and how to install it
+#
+# There are NO pip packages: keypoll.py only uses what comes with Python.
+# Everything below is installed by ONE command (see HOW TO INSTALL).
+#
+# NEEDED
+#   Windows 10/11 (keyboard input uses the Windows API)
+#   MATLAB R2026b with: Simulink, Simscape, Simscape Multibody,
+#                       Simscape Driveline (the propeller blocks)
+#   Python 3.13, 64-bit, from python.org (NOT the Microsoft Store one)
+#   Java: OpenJDK 21 (Eclipse Temurin) - MATLAB R2026b no longer ships Java
+#
+# HOW TO INSTALL (Windows terminal: Start -> type "cmd" -> Enter)
+#
+#   1. Go to the project folder (change the path to where you put it):
+#        cd C:\path\to\drone-cad-to-flight
+#
+#   2a. You already have MATLAB R2026b:
+#        setup.bat
+#
+#   2b. You do NOT have MATLAB yet (open the terminal as administrator:
+#       Start -> type "cmd" -> right-click -> Run as administrator):
+#        setup.bat -InstallMatlab
+#
+#   3. Read the result: every line should say [ OK ].
+#      If it says Java was set, close and reopen MATLAB once.
+#
+#   4. Fly: open MATLAB, go to the project folder and type in the
+#      MATLAB command window:
+#        fly
+#
+# Running setup.bat again is harmless: it skips what is already installed.
